@@ -1,6 +1,6 @@
 # TICKR Stock League: Glossary
 
-Status: locked, Nov 18 2026. 12-team revision, supersedes the Nov 16 2026
+Updated Nov 28 2026. Scoring revised Nov 27 2026. 12-team revision, supersedes the Nov 16 2026
 22-team spec. Season 1 runs Nov 26 to Dec 16 2026.
 
 ## B20
@@ -15,8 +15,7 @@ reads prices and stakes TICK, it never holds the stock tokens.
 ## Basis point (bp)
 
 One hundredth of a percent. 1 bp is 0.01%, 5 bps is 0.05%, 50 bps is 0.5%,
-100 bps is 1%. The stock league scores 1 goal per 5 bps of price movement
-(`BPS_PER_GOAL = 5`). The crypto league scores 1 goal per 50 bps.
+100 bps is 1%. Stock scoring uses integer-bps bands starting at 10 bps for one goal. The crypto league scores 1 goal per 50 bps.
 
 ## Checkpoint
 
@@ -53,27 +52,22 @@ waves (morning and evening), 12 fixtures that day.
 ## Forfeit
 
 A 3-0 loss awarded when a team has no performance for the match period,
-meaning no usable price at kickoff or at full time, or no NAV update inside
-the window. The opponent wins 3-0 and the result is marked FORFEIT wherever it
+meaning no usable price at kickoff or at full time. A healthy carried-forward
+NAV can still be usable. The opponent wins 3-0 and the result is marked FORFEIT wherever it
 appears. A stock that falls hard still played the match. Only a missing price,
 not a bad price, causes a forfeit.
 
 ## Goal cap
 
-Max 10 goals per team per match in the stock league, applied to the final
-scoreline after the no-negative conversion. It stops one extreme hour from
-wrecking the goal difference column for the whole season.
+The current Stock League has no goal cap. Beyond a 6.00% move, each full additional 3.00% adds a goal.
+
+## Goal bands
+
+Stock goals use bands over the absolute price move, after truncation to integer basis points: under 0.10% scores 0; 0.10% scores 1, 0.25% scores 2, 0.75% scores 3, 1.50% scores 4, 3.00% scores 5, and 6.00% scores 6. Beyond 6.00%, each full extra 3.00% adds one goal. There is no goal cap.
 
 ## Half-up rounding
 
-The rounding rule for converting a price move into goals. A move is divided by
-the goal threshold (0.05%) and rounded to the nearest whole goal, with exact
-halves rounding up for positive moves and away from zero for negative moves.
-On chain this is integer math with a half-goal value of 2 bps
-(`BPS_PER_GOAL / 2`). The price move is first truncated to integer basis
-points. In practice: 0.03% scores the first goal, 0.08% the second, 0.13% the
-third. The exact half point, 0.025%, truncates to 2 bps and scores 0 goals
-under the integer math.
+Used by the crypto league. Current stock scoring truncates the price move to integer basis points and selects a band instead.
 
 ## Last-NAV rule
 
@@ -185,7 +179,7 @@ contracts sit behind a proxy, and the owner can upgrade the logic through the
 proxy without redeploying the whole stack or losing state. That is a change
 from the crypto league and cup, where one-time setters forced a full fresh
 stack redeploy for any scoring or logic change. Upgradeability is for
-maintenance and fixes. It does not change the game rules mid-season.
+maintenance and fixes. Logic upgrades can change scoring, so consult the current rules and recorded settlement for each match.
 
 ## Void
 
@@ -194,9 +188,6 @@ No winner, no points, no goals on the table, and every stake is refunded 1:1
 in full. A void is the only case where stakes come back. One team with no
 performance is a forfeit, not a void.
 
-## Volatile cap
+## Volatile flag
 
-The stock league's 3% raw move cap. At 3% a team is already at 60 raw goals,
-so the 10-goal cap binds first for scoring. The 3% line matters as a review
-threshold: any single-team raw move above 3% inside the match window is
-flagged for circuit breaker review.
+A stock raw move above 3% is flagged for review. This does not cap or clip goals. It is separate from the hard circuit breaker for plus or minus 30% raw moves.

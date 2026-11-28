@@ -331,7 +331,7 @@ function LiveFixtureCard({ fixture, prices }: { fixture: ApiFixture; prices: Rec
  * but the kickoff NAV snapshot comes from the StockPriceOracle and the
  * live NAV prices come from useStockLiveFeed, namespaced by stock
  * teamId, never from the crypto price map. The score uses
- * stockScoreline (1 goal = 0.05%), never the crypto 0.5% helper.
+ * stockScoreline (banded scoring, first goal at 0.10%), never the crypto 0.5% helper.
  * StockFixtureCard renders the card itself, including its quick-stake
  * chips once the match is stakable, so this wrapper only supplies the
  * live score.

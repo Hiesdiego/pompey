@@ -95,7 +95,7 @@ contract StockPriceOracle is Initializable, OwnableUpgradeable, UUPSUpgradeable 
         StockOutcome outcome
     );
     /// @notice Emitted when a raw move exceeds the 3% volatile cap. The
-    /// recorded scoreline is capped at 10 goals per team; this event is
+    /// recorded scoreline is not capped; this event is
     /// the on-chain marker that the fixture deserves review.
     event CircuitBreakerTripped(
         uint256 indexed seasonId,
@@ -164,9 +164,9 @@ contract StockPriceOracle is Initializable, OwnableUpgradeable, UUPSUpgradeable 
     }
 
     /// @notice Submitted at kickoff + 3600s. Computes each team's raw % move
-    /// in basis points, converts to goals at 5 bps per goal (half-up),
-    /// normalizes the scoreline so neither side is negative, caps each
-    /// side at 10 goals, trips the circuit breaker flag if either raw move
+    /// in integer basis points, converts to goals using the banded scale,
+    /// normalizes the scoreline so neither side is negative without a goal
+    /// cap, and trips the circuit breaker flag if either raw move
     /// exceeded 3%, determines the outcome, and pushes the result onward
     /// to StockResultEngine in the same transaction.
     function submitEndPrice(uint256 seasonId, uint256 fixtureId, uint256 homePrice, uint256 awayPrice)

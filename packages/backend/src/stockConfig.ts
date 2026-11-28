@@ -42,14 +42,12 @@
  *   231-fixture registry: the lifecycle would load 231 fixtures for 22
  *   teams that no longer exist.
  *
- * SCORING (locked 2026-11-16, unchanged by the 12-team revision):
- *   1 goal = 0.05% (5 bps), half-up rounding, no-negative scorelines
- *   exactly like crypto, max 10 goals per team per match, raw volatile
- *   cap 3% (300 bps). Crypto uses 50 bps per goal (PriceOracle
- *   BPS_PER_GOAL = 50); the stock contracts MUST be deployed with
- *   BPS_PER_GOAL = 5. The backend does not compute goals (the stock
- *   ResultEngine does, from the snapshots); these constants exist here so
- *   the API, the circuit-breaker review, and the docs all agree.
+ * SCORING (banded scale, revised 2026-11-27):
+ *   Integer-bps edges 10/25/75/150/300/600 score 1/2/3/4/5/6 goals.
+ *   Each full extra 300 bps beyond 600 adds a goal. No goal cap.
+ *   Negative raw goals transfer to the opponent. Raw moves above 3%
+ *   are flagged for review. StockPriceOracle computes the official goals;
+ *   crypto's linear BPS_PER_GOAL constant does not apply to stocks.
  *
  * PRICE FEED (locked):
  *   Chainlink NAV primary via the Base Tokenized Stocks API

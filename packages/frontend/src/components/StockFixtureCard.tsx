@@ -61,7 +61,7 @@
  * "Stocks · Round N". Rounds 21 and 22 share Dec 16, the double-header
  * finale, so those cards add the morning or evening wave to the label.
  *
- * Scoring reminder on every card footer: 1 goal = 0.05%, 1-hour window.
+ * Scoring reminder on every card footer: banded scoring, first goal at 0.10%, 1-hour window.
  */
 
 "use client";

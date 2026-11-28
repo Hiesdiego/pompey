@@ -1,39 +1,4 @@
-/**
- * TICKR Stock League docs content.
- *
- * 12-TEAM REVISION, locked Nov 18 2026. Supersedes the Nov 16 2026 22-team
- * version. Season 1: 12 teams, double round-robin, 22 rounds, 6 fixtures
- * per round, 132 fixtures, 21 matchdays, Nov 26 to Dec 16 2026. The Dec 16
- * finale hosts rounds 21 and 22 in two waves (morning and evening), 12
- * fixtures that day.
- *
- * MERGE INSTRUCTIONS
- * ------------------
- * 1. This file is modelled on the docs content module shape
- *    (packages/docs/src/lib/content.ts in the docs package). The tickr-stock
- *    branch now has packages/docs/src/lib/content-stock.ts: merge this file
- *    there, do not create a second copy. Adapt the import paths below to
- *    match the branch.
- * 2. Copy this file to packages/docs/src/lib/content-stock.ts, or merge its
- *    exports into the existing content.ts if one exists by then. Do not paste
- *    it over the crypto league content. The stock sections are additive.
- * 3. Wire the new sections into the docs navigation and the docs index page,
- *    under a "Stock League" group, in this order: Scoring, How to Play, FAQ,
- *    Glossary.
- * 4. Wire the scoring constants into the frontend from the same source of
- *    truth as the contracts: BPS_PER_GOAL = 5, MAX_GOALS_PER_TEAM = 10,
- *    VOLATILE_CAP_BPS = 300, CIRCUIT_BREAKER_SPIKE_BPS = 3000.
- * 5. No em dash anywhere in user-facing copy. Use commas, periods, or colons.
- * 6. The copy below is locked to the Nov 18 2026 decisions. If a locked value
- *    changes (threshold, cap, dates, roster), update stock-scoring.md,
- *    stock-how-to-play.md, and stock-faq.md first, then update this file to
- *    match. Never edit this file alone.
- * 7. The deployed 22-team StockMatchRegistry
- *    0xc3a04de16ec15947d39ac1c27914c67e480ba019 (fixtureCount 231) CANNOT be
- *    reused for the 12-team season. The redo path is a fresh StockTeamRegistry
- *    (12 teams) plus a fresh StockMatchRegistry, then generate the 22-round
- *    schedule and seed it.
- */
+/** Stock League documentation. Scoring revised Nov 27 2026; page updated Nov 28. */
 
 export interface DocsSection {
   slug: string;
@@ -57,12 +22,8 @@ export interface ScoringBand {
   goals: number;
 }
 
-/** 1 goal = 0.05% = 5 bps. Locked Nov 18 2026. */
-export const STOCK_BPS_PER_GOAL = 5;
-/** Half-goal value in bps, integer math: 5 / 2 = 2. */
-export const STOCK_HALF_GOAL_BPS = 2;
-/** Max goals per team per match, applied to the final scoreline. */
-export const STOCK_MAX_GOALS_PER_TEAM = 10;
+export const STOCK_GOAL_BAND_EDGES_BPS = [10, 25, 75, 150, 300, 600] as const;
+export const STOCK_GOAL_TAIL_STEP_BPS = 300;
 /** Raw volatile cap: 3% = 300 bps. Above this, circuit breaker review. */
 export const STOCK_VOLATILE_CAP_BPS = 300;
 /** Hard circuit breaker, same as crypto: plus or minus 30%. */
@@ -155,51 +116,29 @@ export const STOCK_SIDELINED_TEAMS: StockTeam[] = [
   { teamId: -1, name: "AMC", ticker: "AMC", symbol: "AMCc", sector: "Cinemas, meme" },
 ];
 
-/**
- * Goal bands for positive moves, from the on-chain integer math:
- * goals = (moveBps + 2) / 5. Negative moves mirror these bands.
- * The price move truncates to integer basis points; a 0.025% move truncates
- * to 2 bps and scores 0, while 0.03% (3 bps) scores the first goal.
- */
+/** Absolute move bands; the last band continues with 300-bps steps. */
 export const STOCK_SCORING_BANDS: ScoringBand[] = [
-  { minMoveBps: -2, maxMoveBps: 2, goals: 0 },
-  { minMoveBps: 3, maxMoveBps: 7, goals: 1 },
-  { minMoveBps: 8, maxMoveBps: 12, goals: 2 },
-  { minMoveBps: 13, maxMoveBps: 17, goals: 3 },
-  { minMoveBps: 18, maxMoveBps: 22, goals: 4 },
-  { minMoveBps: 23, maxMoveBps: 27, goals: 5 },
-  { minMoveBps: 28, maxMoveBps: 32, goals: 6 },
-  { minMoveBps: 33, maxMoveBps: 37, goals: 7 },
-  { minMoveBps: 38, maxMoveBps: 42, goals: 8 },
-  { minMoveBps: 43, maxMoveBps: 47, goals: 9 },
-  { minMoveBps: 48, maxMoveBps: 52, goals: 10 },
+  { minMoveBps: 0, maxMoveBps: 9, goals: 0 },
+  { minMoveBps: 10, maxMoveBps: 24, goals: 1 },
+  { minMoveBps: 25, maxMoveBps: 74, goals: 2 },
+  { minMoveBps: 75, maxMoveBps: 149, goals: 3 },
+  { minMoveBps: 150, maxMoveBps: 299, goals: 4 },
+  { minMoveBps: 300, maxMoveBps: 599, goals: 5 },
+  { minMoveBps: 600, maxMoveBps: 899, goals: 6 },
 ];
 
-/**
- * Convert a raw percentage move in basis points to raw goals, half-up
- * rounding, mirroring the on-chain integer math (BPS_PER_GOAL = 5,
- * half-goal value 2 bps). Negative moves round away from zero.
- */
+/** Signed integer basis points to goals, matching StockPriceOracle. */
 export function stockRawGoals(moveBps: number): number {
   const bps = Math.trunc(moveBps);
-  if (bps >= 0) {
-    return Math.floor((bps + STOCK_HALF_GOAL_BPS) / STOCK_BPS_PER_GOAL);
-  }
-  return Math.ceil((bps - STOCK_HALF_GOAL_BPS) / STOCK_BPS_PER_GOAL);
+  const magnitude = Math.abs(bps);
+  const band = STOCK_GOAL_BAND_EDGES_BPS.findIndex(edge => magnitude < edge);
+  const goals = band >= 0 ? band : 6 + Math.floor((magnitude - 600) / STOCK_GOAL_TAIL_STEP_BPS);
+  return bps < 0 ? -goals : goals;
 }
 
-/**
- * No-negative scoreline, exactly like the crypto league. A team's fall
- * counts as goals for its opponent. Returns [homeGoals, awayGoals],
- * capped at STOCK_MAX_GOALS_PER_TEAM per team.
- */
+/** Negative raw goals transfer to the opponent, without a cap. */
 export function stockScoreline(rawHome: number, rawAway: number): [number, number] {
-  const home = Math.max(0, rawHome) + Math.max(0, -rawAway);
-  const away = Math.max(0, rawAway) + Math.max(0, -rawHome);
-  return [
-    Math.min(home, STOCK_MAX_GOALS_PER_TEAM),
-    Math.min(away, STOCK_MAX_GOALS_PER_TEAM),
-  ];
+  return [Math.max(0, rawHome) + Math.max(0, -rawAway), Math.max(0, rawAway) + Math.max(0, -rawHome)];
 }
 
 /** Points for a result: "W" win, "D" draw, "L" loss. */
@@ -213,15 +152,15 @@ export const STOCK_SCORING_SECTION: DocsSection = {
   slug: "stock-league/scoring",
   title: "Stock League scoring",
   group: "stock-league",
-  updated: "2026-11-18",
+  updated: "2026-11-28",
   body: [
-    "A stock league match lasts 1 hour. Each team scores 1 goal for every 0.05% its tokenized stock price moves in that hour. The team with more goals wins the match.",
+    "A stock league match lasts 1 hour. Stock goals use bands over the absolute price move, after truncation to integer basis points: under 0.10% scores 0; 0.10% scores 1, 0.25% scores 2, 0.75% scores 3, 1.50% scores 4, 3.00% scores 5, and 6.00% scores 6. Beyond 6.00%, each full extra 3.00% adds one goal. There is no goal cap.",
     "",
-    "The goal rule: 1 goal = 0.05% (5 basis points, BPS_PER_GOAL = 5), half-up rounding. The price move truncates to integer basis points first, so a move of 0.03% scores the first goal, 0.08% the second, 0.13% the third, and so on. Moves from -0.02% to +0.02% score 0 goals.",
+    "Moves truncate to signed integer basis points before band selection. Negative goals transfer to the opponent. No half-up rounding is applied.",
     "",
     "No-negative scorelines, exactly like the crypto league: G_home = max(0, r_h) + max(0, -r_a), G_away = max(0, r_a) + max(0, -r_h). A team's fall counts as goals for its opponent, so no scoreline ever goes below zero.",
     "",
-    "Max 10 goals per team per match, applied to the final scoreline. Raw volatile moves are capped at 3%, with circuit breaker review above that line. The hard circuit breaker is the same as crypto: a raw price spike of plus or minus 30% by either team inside the match window pauses settlement.",
+    "No goal cap applies. A raw move above 3% is flagged for review, while the separate hard circuit breaker can pause settlement for plus or minus 30% raw moves.",
     "",
     "Points: 3 for a win, 1 for a draw, 0 for a loss. Table tiebreak, in order: points, then goal difference, then goals scored, then wins, then fewest losses.",
     "",
@@ -235,7 +174,7 @@ export const STOCK_SCORING_SECTION: DocsSection = {
     "",
     "Season setup: the deployed 22-team StockMatchRegistry 0xc3a04de16ec15947d39ac1c27914c67e480ba019 (fixtureCount 231) cannot be reused. The redo path is a fresh StockTeamRegistry with the 12 teams plus a fresh StockMatchRegistry, then generate the 22-round schedule and seed it.",
     "",
-    "How it differs from crypto: only the goal threshold changed, 0.05% instead of 0.5%, because stocks move about ten times less than crypto in an hour. The rounding, the no-negative formula, the points, the tiebreak order, the 7% pool fee, and the treasury rule are all the same.",
+    "Crypto uses a fixed 0.5% per goal with half-up rounding. Stocks use bands over integer basis points and no goal cap.",
   ].join("\n"),
 };
 
@@ -243,17 +182,17 @@ export const STOCK_HOW_TO_PLAY_SECTION: DocsSection = {
   slug: "stock-league/how-to-play",
   title: "Stock League: how to play",
   group: "stock-league",
-  updated: "2026-11-18",
+  updated: "2026-11-28",
   body: [
     "If you already play the crypto league, you already know this game. The stock league is the same game with different teams: tokenized stocks on Base instead of cryptocurrencies.",
     "",
     "1. Sign in and get TICK. TICK is the same ERC-20 staking token used across all of TICKR, and your balance is shared between the crypto league and the stock league. Minimum stake is 10 TICK.",
     "",
-    "2. Pick a match. Fixtures default to all matches for the day, crypto and stock together, with an All / Crypto / Stocks switcher. Pick a stock match that has not kicked off yet. Staking closes at kickoff. A matchday has 6 stock fixtures, except the Dec 16 finale, which hosts rounds 21 and 22 in two waves (morning and evening), 12 fixtures that day.",
+    "2. Open /stocks, or filter Fixtures to Stocks. Choose a match before betting closes. /stock redirects to /stocks.",
     "",
     "3. Choose your outcome, home win, draw, or away win, enter your TICK amount, and confirm. Every match pool is seeded with 250 TICK.",
     "",
-    "4. Watch the match live. 1 goal equals 0.05% of price movement, so scores move more often than in the crypto league. The live score is cumulative price movement, so goals can appear and disappear as prices move.",
+    "4. Watch the match live. Price moves select goal bands; goals can appear or disappear before settlement. Reference NAV can remain unchanged between updates.",
     "",
     "5. Claim after settlement. At full time the backend submits the end prices on chain and the match settles. Winners share the total pool minus a 7% fee, in proportion to stake. If nobody backed the winning outcome, the whole pool goes to the Tickr treasury.",
     "",
@@ -269,11 +208,11 @@ export const STOCK_FAQ_SECTION: DocsSection = {
   slug: "stock-league/faq",
   title: "Stock League FAQ",
   group: "stock-league",
-  updated: "2026-11-18",
+  updated: "2026-11-28",
   body: [
-    "Why is 1 goal 0.05% for stocks and not 0.5% like crypto? Stocks move far less than crypto in an hour. A large-cap stock moves about 0.04% to 0.15% in a typical hour. At 0.5% per goal, almost every stock match would end 0-0. The 0.05% threshold keeps stock matches live.",
+    "How are stock goals calculated? Stock goals use bands over the absolute price move, after truncation to integer basis points: under 0.10% scores 0; 0.10% scores 1, 0.25% scores 2, 0.75% scores 3, 1.50% scores 4, 3.00% scores 5, and 6.00% scores 6. Beyond 6.00%, each full extra 3.00% adds one goal. There is no goal cap.",
     "",
-    "Why are stock matches 1 hour and not 24 hours? The 1-hour format is proven in the crypto league, and the finer 0.05% threshold makes 1-hour stock matches live. Keeping 1-hour matches means one match engine shape, one staking flow, and one live experience across both leagues.",
+    "Why are stock matches 1 hour? They share the crypto league match duration, with stock-specific banded scoring.",
     "",
     "Why 12 teams? The Nov 16 plan had 22 teams, but on Nov 17 the Coinbase tokenized stocks API returned far fewer live NAV prices, and 13 of the 22 rostered teams had no usable NAV at all. The roster was cut on Nov 18 to the 12 teams with a live NAV. 12 teams gives a double round-robin, 22 rounds, 6 fixtures per round, 132 fixtures, Nov 26 to Dec 16 2026. Nov 26 to Dec 16 inclusive is 21 days, so the Dec 16 finale hosts rounds 21 and 22 in two waves (morning and evening), 12 fixtures that day.",
     "",
@@ -301,7 +240,7 @@ export const STOCK_GLOSSARY_SECTION: DocsSection = {
   slug: "stock-league/glossary",
   title: "Stock League glossary",
   group: "stock-league",
-  updated: "2026-11-18",
+  updated: "2026-11-28",
   body: [
     "See stock-glossary.md for the full glossary. Terms covered: NAV, B20, Dinari, double round-robin, forfeit, void, TP, UUPS, checkpoint, snapshot, basis point, circuit breaker, outright pool, parimutuel, staking window, last-NAV rule, round, and matchday.",
   ].join("\n"),
@@ -321,14 +260,14 @@ export const STOCK_DOCS_SECTIONS: DocsSection[] = [
  * forfeit and void rules differ. Everything else is the same game.
  */
 export const STOCK_VS_CRYPTO = [
-  { label: "Goal threshold", crypto: "1 goal = 0.5% (50 bps)", stock: "1 goal = 0.05% (5 bps)" },
+  { label: "Goal threshold", crypto: "1 goal = 0.5% (50 bps)", stock: "Banded: first goal at 0.10%, then 0.25%, 0.75%, 1.50%, 3.00%, 6.00%" },
   { label: "Match window", crypto: "1 hour", stock: "1 hour" },
   { label: "Price feed", crypto: "Coinbase, Binance, CoinGecko", stock: "Chainlink NAV via Base API, CoinGecko last resort" },
-  { label: "Rounding", crypto: "Half-up", stock: "Half-up, truncated to integer bps first" },
+  { label: "Rounding", crypto: "Half-up", stock: "Truncate to integer bps, then select band" },
   { label: "No-negative scorelines", crypto: "Yes", stock: "Yes, same formula" },
   { label: "Points", crypto: "3 / 1 / 0", stock: "3 / 1 / 0" },
   { label: "Table tiebreak", crypto: "Points, GD, GF, wins, fewest losses", stock: "Same order" },
-  { label: "Goal cap", crypto: "None stated", stock: "10 per team per match" },
+  { label: "Goal cap", crypto: "None stated", stock: "None" },
   { label: "Volatile cap", crypto: "None stated", stock: "3% raw, plus circuit breaker review" },
   { label: "Circuit breaker", crypto: "Plus or minus 30% raw spike", stock: "Same" },
   { label: "Forfeit", crypto: "None stated", stock: "No performance, 0-3, marked FORFEIT" },

@@ -14,7 +14,7 @@
  *   per round, 132 fixtures, Nov 26 to Dec 16 2026, 1-hour matches
  *   staggered randomly like crypto, one round lasts 1 day, except the
  *   Dec 16 finale, which hosts rounds 21 and 22 in two waves, morning
- *   and evening, 12 fixtures that day. Scoring: 1 goal = 0.05% (5 bps),
+ *   and evening, 12 fixtures that day. Scoring: banded scoring, first goal at 0.10%,
  *   integer basis point math, so 0.03% is the first scoring move,
  *   no-negative scorelines exactly like crypto, max 10 goals per team
  *   per match, raw volatile cap 3% with circuit breaker review, 3 pts

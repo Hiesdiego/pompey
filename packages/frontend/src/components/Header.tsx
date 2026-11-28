@@ -26,6 +26,7 @@ import { cn } from "../lib/cn";
 const NAV = [
   { href: "/", label: "Home" },
   { href: "/fixtures", label: "Fixtures" },
+  { href: "/stocks", label: "Stocks" },
   { href: "/standings", label: "Standings" },
   { href: "/markets", label: "Markets" },
   { href: "/watchlist", label: "Watchlist" },
@@ -35,7 +36,7 @@ const NAV = [
 
 const QUICK_NAV = [
   { href: "/arena", label: "Meme Arena", pink: true },
-  { href: "/fixtures?league=stocks", label: "Stock fixtures", pink: false },
+  { href: "/stocks", label: "Stock League", pink: false },
   { href: "/fixtures?league=crypto", label: "Crypto fixtures", pink: false },
   { href: "/#trending", label: "Trending", pink: false },
 ];
@@ -335,7 +336,7 @@ export function Header() {
         </div>
       </div>
       <nav aria-label="Quick navigation" className="mx-auto flex min-w-0 max-w-6xl items-center gap-2 overflow-x-auto overscroll-x-contain border-t border-black/5 px-4 py-2.5 dark:border-white/5">
-        {[...QUICK_NAV, { href: "/standings", label: "League", pink: false }, ...NAV.filter((n) => !["/", "/markets", "/fixtures", "/standings"].includes(n.href)).map((n) => ({ ...n, pink: false }))].map((n) => (
+        {[...QUICK_NAV, { href: "/standings", label: "League", pink: false }, ...NAV.filter((n) => !["/", "/markets", "/fixtures", "/standings", "/stocks"].includes(n.href)).map((n) => ({ ...n, pink: false }))].map((n) => (
           <Link
             key={n.href}
             href={n.href}

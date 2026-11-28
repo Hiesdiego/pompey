@@ -1,59 +1,31 @@
 # TICKR Stock League: FAQ
 
-Status: locked, Nov 18 2026. 12-team revision, supersedes the Nov 16 2026
+Updated Nov 28 2026. Scoring revised Nov 27 2026. 12-team revision, supersedes the Nov 16 2026
 22-team spec. Season 1 runs Nov 26 to Dec 16 2026.
 
 ## Scoring
 
-### Why is 1 goal 0.05% for stocks and not 0.5% like crypto?
+### How are stock matches scored?
 
-Stocks move far less than crypto in an hour. A large-cap stock moves about
-0.04% to 0.15% in a typical hour, while a crypto coin routinely moves 0.5% or
-more. At the crypto threshold of 0.5% per goal, almost every stock match would
-end 0-0. The 0.05% threshold (5 basis points, `BPS_PER_GOAL = 5`) keeps stock
-matches live: a normal hour gives 1 to 3 goals per team, a big hour gives 3 to
-6, and scores look like real football scores. The game is identical, only the
-goal threshold changed, because the teams move about ten times less.
+Stock goals use bands over the absolute price move, after truncation to integer basis points: under 0.10% scores 0; 0.10% scores 1, 0.25% scores 2, 0.75% scores 3, 1.50% scores 4, 3.00% scores 5, and 6.00% scores 6. Beyond 6.00%, each full extra 3.00% adds one goal. There is no goal cap.
 
-### How does the scoring actually work?
+Negative raw goals become goals for the opponent. For example, home +1.68% and away +0.50% finish 4-2; home -0.57% and away 0% finish 0-2. See stock-scoring.md for the formula and worked examples.
 
-Each match is 1 hour. Take each team's price at kickoff and at full time, work
-out the percentage move, and convert it to goals at 1 goal per 0.05%, with
-half-up rounding. Then apply the no-negative formula, exactly like crypto:
-`G_home = max(0, r_h) + max(0, -r_a)` and
-`G_away = max(0, r_a) + max(0, -r_h)`. A team's fall counts as goals for its
-opponent, so no scoreline ever goes below zero. Full explainer with worked
-examples: stock-scoring.md.
+### Why did the old rule change?
 
-### What is the smallest move that scores a goal?
+The Nov 27 revision replaced 0.05% per goal and the 10-goal cap because routine moves could saturate both teams at 10-10. Historical settled scores are not rewritten.
 
-0.03%. Moves from -0.02% to +0.02% score 0 goals. The first goal lands at
-0.03%, the second at 0.08%, the third at 0.13%, and so on, 1 goal per
-additional 0.05%. The price move is first truncated to integer basis points,
-so the exact half point, 0.025%, truncates to 2 bps and scores 0 goals under
-the on-chain integer math.
+### What is the smallest scoring move?
 
-### Is there a limit on goals in a match?
+0.10%, or 10 integer basis points. A move of 0.09% scores zero. The calculation truncates to integer basis points before band selection.
 
-Yes. Max 10 goals per team per match, applied to the final scoreline after the
-no-negative conversion. A team that rises 0.60% in an hour would score 12 raw
-goals, but the scoreline is capped at 10. The cap stops one extreme hour from
-wrecking the goal difference column for the whole season.
+### Does the 3% flag cap the score?
 
-### What is the 3% volatile cap?
+No. A raw move above 3% is flagged for review, while the goal scale continues without a cap. The separate hard circuit breaker can pause settlement for plus or minus 30% raw moves.
 
-Raw volatile moves are capped at 3%. At 3% a team is already at 60 raw goals,
-so the 10-goal cap binds first for scoring. The 3% line matters as a review
-threshold: any single-team raw move above 3% inside the match window is flagged
-for circuit breaker review. The hard circuit breaker is the same as crypto: a
-raw price spike of plus or minus 30% by either team inside the match window
-pauses settlement.
+### How are points decided?
 
-### How are points and the table decided?
-
-3 points for a win, 1 for a draw, 0 for a loss. Table tiebreak, in order:
-points, then goal difference, then goals scored, then wins, then fewest
-losses. The same order as the crypto league.
+3 for a win, 1 for a draw, 0 for a loss. Tiebreak: points, goal difference, goals scored, wins, fewest losses.
 
 ## Match timing
 
@@ -61,11 +33,10 @@ losses. The same order as the crypto league.
 
 Two reasons. First, the crypto league already proved the 1-hour format works,
 and the stock league is built to look and feel exactly like the crypto league,
-with the scoring difference clear to users. Keeping 1-hour matches means one
+with the banded scoring difference clear to users. Keeping 1-hour matches means one
 match engine shape, one staking flow, and one live experience across both
-leagues. Second, the finer 0.05% threshold makes 1-hour matches live. The
-earlier daily-match idea existed only because the threshold was still 0.5%.
-Once the threshold was rescaled to 0.05%, the window could stay at 1 hour.
+leagues. The current stock-specific goal bands keep that 1-hour format
+without using the crypto league's linear scoring conversion.
 
 ### When do matches kick off?
 
@@ -236,8 +207,8 @@ is the same in every TICKR pool. No refunds in that case.
 
 ### When can I stake, and when does staking close?
 
-Staking opens when the fixture is listed and closes at kickoff. No stakes after
-kickoff. The outright champion pool stays open until the season's final
+Staking opens when the fixture is listed and closes five minutes before full
+time. Check the deadline shown on the match page. The outright champion pool stays open until the season's final
 matchday kicks off.
 
 ### How do I claim winnings?
@@ -300,10 +271,7 @@ is the only clean path, and it is the same approach the cup already proved.
 
 ### Where do I find the stock league in the app?
 
-Fixtures default to All matches for the day, with an All / Crypto / Stocks
-switcher. Standings and match pages have the same switcher. Stock Standings is
-also in the header navigation. The stock league looks exactly like the crypto
-league, with the scoring difference shown clearly.
+Open /stocks from the Stocks navigation link. /stock redirects there. The hub shows live and upcoming matches, results, standings, reference NAV timestamps, scoring, and access to winnings and refunds. Fixtures and Standings still support all leagues with a Stocks filter.
 
 ### Will the stock league use more data or battery?
 

@@ -15,10 +15,9 @@ pragma solidity ^0.8.28;
 ///     Revised Nov 18 2026 from the 22-team single round-robin plan:
 ///     the 13 sidelined teams (AMD, NFLX, AVGO, PLTR, ORCL, CRM, JPM,
 ///     V, LLY, DIS, HOOD, GME, AMC) return for Season 2.
-///   - 1 goal = 0.05% (5 bps), not 0.5% (50 bps). Stocks move far less
-///     than crypto in a 1-hour window, so the crypto threshold would draw
-///     almost every match.
-///   - Max 10 goals per team per match, and a raw 3% volatile cap.
+///   - Banded scoring, revised Nov 27 2026: integer-bps edges
+///     10/25/75/150/300/600 award 1/2/3/4/5/6 raw goals.
+///   - No goal cap. Raw moves above 3% are flagged for review.
 ///   - 1-hour matches, matchday lasts 1 day (86400s interval).
 ///   - Season: Nov 26 to Dec 16 2026. Matchday 0 opens Nov 26 00:00 UTC.
 ///

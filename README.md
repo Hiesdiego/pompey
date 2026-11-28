@@ -233,3 +233,7 @@ TICKR is software for making predictions — not financial advice, not a promise
 **All rights reserved.** No license is granted to use, copy, modify, distribute, sublicense, or create derivative works from this repository or its contents without prior written permission from the rights holder. The absence of a license file does not grant permission.
 
 </details>
+
+### Stock League hub
+
+The `/stocks` route provides live and upcoming stock fixtures, recent results, compact standings, reference NAV timestamps, and scoring guidance. `/stock` redirects to `/stocks`; unified fixtures and standings retain their Stocks filters. Stock scoring uses the Nov 27 banded scale with no goal cap, not a fixed percentage per goal. See [stock scoring](packages/docs/stock-scoring.md).

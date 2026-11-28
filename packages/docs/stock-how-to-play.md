@@ -1,6 +1,6 @@
 # TICKR Stock League: How to Play
 
-Status: locked, Nov 18 2026. 12-team revision, supersedes the Nov 16 2026
+Updated Nov 28 2026. Scoring revised Nov 27 2026. 12-team revision, supersedes the Nov 16 2026
 22-team spec. Season 1 runs Nov 26 to Dec 16 2026.
 If you already play the crypto league, you already know this game. The stock
 league is the same game with different teams: tokenized stocks on Base instead
@@ -10,8 +10,7 @@ everything settles on chain.
 ## The game in one paragraph
 
 12 tokenized stocks play a league season, 22 rounds, 132 matches. Each match
-lasts 1 hour. In that hour, every 0.05% a stock's price moves is worth 1 goal.
-Pick a match, back the team you think will move more, stake TICK, and if your
+lasts 1 hour. In that hour, price moves convert to goals using bands. Pick a match, back the team you think will move more, stake TICK, and if your
 team wins or draws the way you backed it, you share the pool with the other
 winners. If the stock is on Base, you can predict its next move.
 
@@ -38,10 +37,12 @@ the Meme Arena later.
 
 ## Step 2: pick a match
 
-1. Go to Fixtures. By default you see all matches for the day, crypto and
-   stock together.
-2. Use the switcher at the top of the page to filter: All, Crypto, or Stocks.
-3. Pick a stock match that has not kicked off yet. Staking closes at kickoff.
+1. Open /stocks for the Stock League hub, or Fixtures for all leagues.
+   The /stock alias redirects to /stocks.
+2. On Fixtures, use the league switcher to filter to Stocks. On /stocks,
+   search by company or ticker.
+3. Pick a stock match that is still accepting stakes. Staking closes five
+   minutes before full time; check the match deadline.
 4. Each match card shows the two teams, the kickoff time, the pool size so far,
    and the live split of stakes across the three outcomes: home win, draw, away
    win.
@@ -71,9 +72,7 @@ the payout on offer before you commit.
 
 ## Step 4: watch the match live
 
-Once the match kicks off, the score updates live as prices move. 1 goal equals
-0.05% of price movement, so scores move more often than in the crypto league:
-a normal hour gives 1 to 3 goals per team, and a busy hour gives more.
+Once the match kicks off, reference price changes determine the score. Stock goals use bands over the absolute price move, after truncation to integer basis points: under 0.10% scores 0; 0.10% scores 1, 0.25% scores 2, 0.75% scores 3, 1.50% scores 4, 3.00% scores 5, and 6.00% scores 6. Beyond 6.00%, each full extra 3.00% adds one goal. There is no goal cap.
 
 The live score is cumulative price movement, so goals can appear and disappear
 as prices move. A team leading 2-1 at minute 30 can be pegged back to 2-2 by
@@ -84,14 +83,14 @@ What to watch:
 
 - The scoreline, updated as NAV prices move.
 - Each team's raw percentage move, so you can see how close the next goal is.
-- The pool split, which freezes at kickoff. No new stakes after kickoff.
+- The pool split, which can change while betting is open. New stakes close five minutes before full time.
 
 ## Step 5: settlement and claiming
 
 At full time, the backend submits the end prices on chain and the match
 settles. The scoreline is final, the winners are decided, and the pool pays out.
 
-1. Go to the match page or your Claims page after settlement.
+1. Open your prediction on /stocks after settlement to reach the match's claim action.
 2. If you backed the winning outcome, claim your share. Winners share the
    total pool minus the 7% fee, in proportion to stake.
 3. If nobody staked on the winning outcome, the entire pool goes to the Tickr
@@ -113,15 +112,9 @@ if nobody backed the champion, the whole pool goes to the treasury.
 
 ## Scoring, in short
 
-- 1 goal = 0.05% price move in the 1-hour match window.
-- Half-up rounding. A move of 0.03% scores the first goal.
-- A team's fall counts as goals for its opponent. No scoreline ever goes below
-  zero.
-- Max 10 goals per team per match.
-- Points: 3 for a win, 1 for a draw, 0 for a loss.
-- Table tiebreak: points, then goal difference, then goals scored, then wins,
-  then fewest losses.
-- Full scoring explainer, with worked examples: stock-scoring.md.
+Stock goals use bands over the absolute price move, after truncation to integer basis points: under 0.10% scores 0; 0.10% scores 1, 0.25% scores 2, 0.75% scores 3, 1.50% scores 4, 3.00% scores 5, and 6.00% scores 6. Beyond 6.00%, each full extra 3.00% adds one goal. There is no goal cap.
+
+Negative raw goals become goals for the opponent. League points are 3 for a win, 1 for a draw, 0 for a loss. Tiebreak: points, goal difference, goals scored, wins, fewest losses. See stock-scoring.md for the exact integer math and examples.
 
 ## Forfeit and void
 
@@ -195,18 +188,17 @@ Every correct call, in either league, counts toward the same score.
 
 ## Tips for new stock players
 
-- Stocks move less than crypto in an hour, so small moves matter. A 0.05%
-  edge is a goal. Watch the raw percentage moves, not just the scoreline, to
-  see how close the next goal is.
+- Watch both the raw percentage moves and the goal bands. A percentage
+  edge can still finish as a draw when both moves land in the same band.
 - Earnings and news move stocks fast. A stock reporting earnings can swing
-  several percent in an hour, which is a lot of goals, capped at 10 per team.
+  several percent in an hour, which is a lot of goals, using the banded scale without a goal cap.
   Check the calendar before you stake.
 - Strategy and Tesla are the volatile pair in the league. They move more in an
   hour than the large caps, which makes them fun and dangerous in equal
   measure.
 - Draws are common in quiet hours. If both stocks barely move, 0-0 and 1-1
   results are on the table.
-- Staking closes at kickoff. If you want in, stake before the hour starts.
+- Staking closes five minutes before full time; check the match deadline. If you want in, stake before the hour starts.
 - Your TICK and your TP carry across both leagues. Play where your edge is.
 
 ## The season
@@ -221,6 +213,6 @@ Every correct call, in either league, counts toward the same score.
 
 ## Questions
 
-See stock-faq.md for the common questions: why 0.05% and not 0.5%, why 1-hour
+See stock-faq.md for the common questions: how goal bands work, why 1-hour
 matches and not 24-hour matches, what NAV is, what happens when the feed goes
 stale, what a forfeit is, and why there is one TP leaderboard instead of two.

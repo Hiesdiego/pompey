@@ -1,13 +1,12 @@
 # TICKR Stock League: Scoring Explained
 
-Status: locked, Nov 18 2026. 12-team revision, supersedes the Nov 16 2026
+Updated Nov 28 2026. Scoring revised Nov 27 2026. 12-team revision, supersedes the Nov 16 2026
 22-team spec. Season 1 runs Nov 26 to Dec 16 2026.
 Applies to: the TICKR Stock League only. Crypto league scoring is unchanged.
 
 ## The one line version
 
-A stock league match lasts 1 hour. Each team scores 1 goal for every 0.05% its
-tokenized stock price moves in that hour. The team with more goals wins the match.
+A stock match lasts 1 hour. Stock goals use bands over the absolute price move, after truncation to integer basis points: under 0.10% scores 0; 0.10% scores 1, 0.25% scores 2, 0.75% scores 3, 1.50% scores 4, 3.00% scores 5, and 6.00% scores 6. Beyond 6.00%, each full extra 3.00% adds one goal. There is no goal cap.
 
 ## The season at a glance
 
@@ -66,59 +65,35 @@ HOOD, GME, AMC) return for Season 2. GameStop and AMC headline the Meme Arena
 later. The last-NAV rule below does not fix teams with no NAV at all, which is
 why the roster shrank from 22 to 12.
 
-## The goal rule: 1 goal = 0.05%
+## The goal rule: banded scoring
 
-The scoring constant is `BPS_PER_GOAL = 5`. One basis point is 0.01%, so 5 basis
-points is 0.05%. Every 0.05% of price movement in the 1-hour match window is
-worth 1 goal.
+Revised Nov 27 2026. This replaces the original fixed 0.05%-per-goal rule and 10-goal cap. The former scale could turn unequal moves into capped draws. Existing settled matches retain their recorded results.
 
-Why 0.05% and not the crypto league's 0.5%? Stocks move far less than crypto in
-an hour. A large-cap stock moves about 0.04% to 0.15% in a typical hour. At the
-crypto threshold of 0.5% per goal, almost every stock match would end 0-0. The
-0.05% threshold keeps stock matches live: a normal hour gives each team 1 to 3
-goals of movement, a big hour gives 3 to 6, and scores look like real football
-scores, 1-0, 2-1, 1-1, 3-2.
+Stock goals use bands over the absolute price move, after truncation to integer basis points: under 0.10% scores 0; 0.10% scores 1, 0.25% scores 2, 0.75% scores 3, 1.50% scores 4, 3.00% scores 5, and 6.00% scores 6. Beyond 6.00%, each full extra 3.00% adds one goal. There is no goal cap.
 
 ## Step 1: the raw move
 
-For each team, take the price at kickoff and the price at full time, both from
-the Chainlink NAV feed (see "The price feed" below), and compute the percentage
-move in basis points:
+Compute signed integer basis points from the kickoff and full-time reference prices:
 
 ```
-move_bps = (end_price - start_price) * 10,000 / start_price
+move_bps = trunc((end_price - start_price) * 10,000 / start_price)
 ```
 
-The price move is first truncated to integer basis points. Then convert the
-move into raw goals with half-up rounding:
+Use the absolute value to find the goal band, then restore the sign. There is no half-up rounding.
 
-```
-raw_goals = round_half_up(move_bps / 5)
-```
-
-On chain this is integer math, identical in form to the crypto league's
-`CupEngine._roundedPercentChange`, with `BPS_PER_GOAL = 5` instead of 50 and a
-half-goal value of 2 basis points (`5 / 2`, integer division). Positive moves
-round up from the half, negative moves round away from zero from the half.
-
-In practice that gives these bands:
-
-| Price move in the hour | Raw goals |
+| Absolute move in integer basis points | Raw goal magnitude |
 | --- | --- |
-| -0.02% to +0.02% | 0 |
-| +0.03% to +0.07% | +1 |
-| +0.08% to +0.12% | +2 |
-| +0.13% to +0.17% | +3 |
-| +0.18% to +0.22% | +4 |
-| +0.23% to +0.27% | +5 |
-| -0.03% to -0.07% | -1 |
-| -0.08% to -0.12% | -2 |
-| -0.13% to -0.17% | -3 |
+| 0–9 | 0 |
+| 10–24 | 1 |
+| 25–74 | 2 |
+| 75–149 | 3 |
+| 150–299 | 4 |
+| 300–599 | 5 |
+| 600–899 | 6 |
+| 900–1199 | 7 |
+| 1200–1499 | 8 |
 
-And so on, 1 goal per additional 0.05%. A move of exactly 0.025% sits on the
-half-goal boundary: it truncates to 2 bps and scores 0 goals under the on-chain
-integer math. A move needs to reach 0.03% (3 bps) to score its first goal.
-Frontend displays must use this same rule, a first goal at 0.03%, not 0.025%.
+Each full extra 300 bps beyond 600 adds a goal. Negative moves use the same magnitude with a negative sign.
 
 ## Step 2: no-negative scorelines
 
@@ -137,81 +112,21 @@ ever goes below zero.
 
 ## Worked examples
 
-### Example 1: a winner and a loser
+| Home move | Away move | Raw goals | Final score |
+| --- | --- | --- | --- |
+| +0.09% | 0.00% | 0 vs 0 | 0-0 |
+| +0.10% | 0.00% | 1 vs 0 | 1-0 |
+| +1.68% | +0.50% | 4 vs 2 | 4-2 |
+| -0.57% | 0.00% | -2 vs 0 | 0-2 |
+| +0.30% | +0.30% | 2 vs 2 | 2-2 |
+| +1.50% | -1.50% | 4 vs -4 | 8-0 |
+| +12.00% | 0.00% | 8 vs 0 | 8-0 |
 
-NVDA (home) rises 0.12% in the hour. AAPL (away) falls 0.04%.
+Different moves can land in the same band and draw. A larger percentage move does not always produce an extra goal.
 
-- NVDA raw: 12 bps, (12 + 2) / 5 = 2 goals.
-- AAPL raw: -4 bps, (-4 - 2) / 5 = -1 goal.
-- G_home = max(0, 2) + max(0, 1) = 3.
-- G_away = max(0, -1) + max(0, -2) = 0.
-- Final score: NVDA 3, AAPL 0. NVDA wins, 3 points.
+## No goal cap and volatile moves
 
-### Example 2: both teams rise, the bigger mover wins
-
-MSFT (home) rises 0.06%. TSLA (away) rises 0.09%.
-
-- MSFT raw: 6 bps, (6 + 2) / 5 = 1 goal.
-- TSLA raw: 9 bps, (9 + 2) / 5 = 2 goals.
-- G_home = 1 + 0 = 1. G_away = 2 + 0 = 2.
-- Final score: MSFT 1, TSLA 2. TSLA wins, 3 points.
-
-### Example 3: a draw
-
-GOOGL (home) rises 0.04%. META (away) rises 0.04%.
-
-- Both raw: 4 bps, (4 + 2) / 5 = 1 goal each.
-- G_home = 1, G_away = 1.
-- Final score: 1-1. Draw, 1 point each.
-
-### Example 4: both teams fall
-
-INTC (home) falls 0.06%. SNDK (away) falls 0.11%.
-
-- INTC raw: -6 bps, (-6 - 2) / 5 = -1 goal.
-- SNDK raw: -11 bps, (-11 - 2) / 5 = -2 goals.
-- G_home = max(0, -1) + max(0, 2) = 2.
-- G_away = max(0, -2) + max(0, 1) = 1.
-- Final score: INTC 2, SNDK 1. INTC wins, 3 points. The team that fell less wins
-  the match, because its smaller fall concedes fewer goals.
-
-### Example 5: a quiet hour, 0-0
-
-CRCL (home) rises 0.01%. SPCX (away) falls 0.02%.
-
-- CRCL raw: 1 bp, (1 + 2) / 5 = 0 goals.
-- SPCX raw: -2 bps, (-2 - 2) / 5 = 0 goals.
-- Final score: 0-0. Draw, 1 point each.
-
-### Example 6: the 10-goal cap
-
-MSTR (home) rises 0.60% in a wild hour. TSLA (away) falls 0.60%.
-
-- MSTR raw: 60 bps, (60 + 2) / 5 = 12 goals.
-- TSLA raw: -60 bps, (-60 - 2) / 5 = -12 goals.
-- Uncapped: G_home = 12 + 12 = 24, G_away = 0.
-- Capped at 10 goals per team per match: final score MSTR 10, TSLA 0.
-- MSTR wins, 3 points. No team can score more than 10 goals in one match,
-  however large the move.
-
-## The 10-goal cap
-
-Max 10 goals per team per match. The cap applies to the final scoreline, after
-the no-negative conversion. It stops a single extreme hour from wrecking the
-goal difference column for the whole season. A 10-0 win still counts as a 10-0
-win for points and goal difference, it just cannot run further.
-
-## The 3% volatile cap and the circuit breaker
-
-Raw volatile moves are capped at 3%. At 3% a team is already at 60 raw goals,
-so the 10-goal cap binds first for scoring. The 3% line matters as a review
-threshold: any single-team raw move above 3% inside the match window is
-flagged for circuit breaker review.
-
-The hard circuit breaker is the same as the crypto league: a raw price spike of
-plus or minus 30% by either team inside the match window pauses settlement.
-Scorelines alone never trigger it. When the breaker trips, settlement waits for
-review, exactly as in the crypto league and cup.
+Neither raw goals nor the normalized scoreline is capped. A raw move above 3% is flagged for review; the flag does not itself change the score. The separate hard circuit breaker can pause settlement for a raw move of plus or minus 30%.
 
 ## Forfeit: no performance means 0-3
 
@@ -311,50 +226,12 @@ the record of the superseded 22-team plan.
 
 ## How stock scoring differs from crypto scoring
 
-| | Crypto league | Stock league |
-| --- | --- | --- |
-| Goal threshold | 1 goal = 0.5% (50 bps) | 1 goal = 0.05% (5 bps) |
-| Match window | 1 hour | 1 hour |
-| Price feed | Coinbase, Binance, CoinGecko | Chainlink NAV via Base API, CoinGecko last resort |
-| Rounding | Half-up | Half-up, truncated to integer bps first |
-| No-negative scorelines | Yes | Yes, same formula |
-| Points | 3 / 1 / 0 | 3 / 1 / 0 |
-| Table tiebreak | Points, GD, GF, wins, fewest losses | Same order |
-| Goal cap | None stated | 10 per team per match |
-| Volatile cap | None stated | 3% raw, plus circuit breaker review |
-| Forfeit | None stated | No performance, 0-3, marked FORFEIT |
-| Void | None stated | Both no performance, stakes refunded 1:1 |
-| Circuit breaker | Plus or minus 30% raw spike | Same |
+Crypto uses a fixed 0.5% per goal with half-up rounding. Stocks use the band table above with integer-bps truncation and no goal cap. Both use no-negative normalization and 3/1/0 league points.
 
-## How stock scoring is the same as crypto scoring
+## Find the Stock League
 
-The game is identical. Price performance is the score, stakes are TICK,
-everything settles on chain. The same half-up rounding, the same no-negative
-formula, the same points, the same tiebreak order, the same 7% pool fee, the
-same treasury rule, the same 1-hour match. Only the goal threshold changed,
-because stocks move about ten times less than crypto in an hour, and the
-forfeit, void, goal cap, and volatile cap rules were written down for stocks
-because a stock feed can go quiet in ways a crypto feed rarely does.
+Open /stocks for live and upcoming matches, recent results, reference NAV timestamps, compact standings, and scoring. /stock redirects to /stocks. The unified fixtures and standings pages remain available with the Stocks filter.
 
-## Quick reference
+## Source of truth
 
-- 1 goal = 0.05% = 5 bps. `BPS_PER_GOAL = 5`.
-- Half-up rounding, integer math, half-goal value 2 bps. Moves truncate to
-  integer bps first; first goal at 0.03%.
-- `G_home = max(0, r_h) + max(0, -r_a)`, `G_away = max(0, r_a) + max(0, -r_h)`.
-- Max 10 goals per team per match.
-- Raw volatile cap 3%, circuit breaker review above it, hard pause at plus or
-  minus 30%.
-- Last-NAV rule: last NAV no older than 24h plus grace, feed healthy but
-  quiet, every use logged, never a fabricated price. No NAV at all still
-  means forfeit.
-- Forfeit: one team with no performance loses 0-3, marked FORFEIT.
-- Void: both teams with no performance, stakes refunded 1:1.
-- Points 3 / 1 / 0. Tiebreak: points, GD, GF, wins, fewest losses.
-- Season: 12 teams, double round-robin, 22 rounds, 6 fixtures per round,
-  132 fixtures, 21 matchdays, Nov 26 to Dec 16 2026. Dec 16 finale hosts
-  rounds 21 and 22 in two waves, 12 fixtures that day.
-- Setup: fresh StockTeamRegistry (12 teams) plus fresh StockMatchRegistry.
-  The deployed 22-team registry
-  `0xc3a04de16ec15947d39ac1c27914c67e480ba019` (fixtureCount 231) cannot be
-  reused.
+See StockConstants.sol and StockPriceOracle.sol in packages/contracts/contracts, mirrored by packages/frontend/src/lib/stockFormat.ts. The website's live scores are provisional; settled fixtures show their recorded scores.

@@ -29,8 +29,8 @@
  * player profile, not on a separate stock table.
  *
  * Season: 12 teams, 22 rounds, 132 fixtures, Nov 26 to Dec 16 2026.
- * Scoring reminder: 1 goal = 0.05% (5 bps), integer basis point math,
- * no-negative scorelines, max 10 goals per team per match, 3 pts win /
+ * Scoring reminder: banded scoring, first goal at 0.10%, integer basis point math,
+ * no-negative scorelines, no goal cap, 3 pts win /
  * 1 draw / 0 loss, forfeit 3-0.
  */
 

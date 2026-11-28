@@ -7,7 +7,8 @@
     "dev": "next dev -p 3001",
     "build": "next build",
     "start": "next start -p 3001",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test:stock-scoring": "node --experimental-strip-types --test tests/stock-scoring.test.mjs"
   },
   "dependencies": {
     "next": "16.3.8",
