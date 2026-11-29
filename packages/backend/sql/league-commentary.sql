@@ -21,3 +21,23 @@ create table if not exists league_commentary_lines (
 );
 create index if not exists league_commentary_lines_fixture_idx on league_commentary_lines(scope, fixture_id, created_at);
 alter table league_commentary_lines enable row level security;
+
+-- Re-run this migration on existing deployments for the richer commentary booth.
+-- Legacy lines retain null metadata and continue to render in the feed.
+alter table league_commentary_lines add column if not exists minute integer;
+alter table league_commentary_lines add column if not exists event text;
+alter table league_commentary_lines add column if not exists facts jsonb;
+alter table league_commentary_lines add column if not exists generation_source text;
+alter table league_commentary_lines add column if not exists rejection_reason text;
+
+create table if not exists league_commentary_observations (
+  scope text not null,
+  fixture_id text not null,
+  minute integer not null check (minute >= 0),
+  score_a integer not null check (score_a >= 0),
+  score_b integer not null check (score_b >= 0),
+  bps_a integer,
+  bps_b integer,
+  primary key (scope, fixture_id, minute)
+);
+alter table league_commentary_observations enable row level security;

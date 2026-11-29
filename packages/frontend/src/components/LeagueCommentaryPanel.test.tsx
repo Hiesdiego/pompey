@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { LeagueCommentaryPanel } from "./LeagueCommentaryPanel";
+
+test("feed renders match minutes, highlighted events, controls and legacy entries", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  client.setQueryData(["league-commentary", "stocks", "1"], { selected: true, lines: [
+    { id: "new", voice: "professional", kind: "score", event: "equalizer", minute: 16, line: "NVDA 2-2 AAPL. Back level.", createdAt: "2026-11-30T12:16:00Z" },
+    { id: "legacy", voice: "analytics", kind: "interval", line: "A legacy observation.", createdAt: "2026-11-30T12:17:00Z" },
+  ] });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(LeagueCommentaryPanel, {
+    league: "stocks", fixtureId: "1", selected: true, settled: false,
+  })));
+  assert.match(html, /Equalizer/);
+  assert.match(html, /16&#x27;/);
+  assert.match(html, /Key moments/);
+  assert.match(html, /All commentary/);
+  assert.match(html, /Following latest/);
+  assert.match(html, /aria-live="off"/);
+  assert.match(html, /Archive/);
+  assert.match(html, /A legacy observation/);
+  assert.match(html, /border-blue-500\/20/);
+  client.clear();
+});
+
+test("voided and unselected fixtures have no commentary panel", () => {
+  for (const options of [{ selected: false, voided: false }, { selected: true, voided: true }]) {
+    const client = new QueryClient();
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(LeagueCommentaryPanel, {
+      league: "stocks", fixtureId: "1", settled: false, ...options,
+    })));
+    assert.equal(html, ""); client.clear();
+  }
+});

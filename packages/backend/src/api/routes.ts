@@ -301,7 +301,7 @@ export function buildRouter(deps: ApiDeps): Router {
     if (!deps.lifecycle.getFixtures().some((f) => f.fixtureId === id)) { res.status(404).json({ error: "fixture not found" }); return; }
     try {
       const selected = (await deps.commentary?.rights())?.has(String(id)) ?? false;
-      res.json({ selected, lines: selected ? await deps.commentary!.getLines(String(id)) : [] });
+      res.json({ selected, lines: selected ? await deps.commentary!.getFeed(String(id)) : [] });
     } catch { res.status(503).json({ error: "Commentary temporarily unavailable" }); }
   });
 

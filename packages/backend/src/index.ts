@@ -196,7 +196,7 @@ async function main(): Promise<void> {
     price: (id) => stockPriceFeed.getValidatedPrice(id).scaled,
     result: async (id) => {
       const result = await stockReader.getStockFixtureResult(stockConfig.seasonId, id);
-      return result && !result.voided ? [result.homeGoals, result.awayGoals] : null;
+      return result && !result.voided ? { score: [result.homeGoals, result.awayGoals], forfeit: !!result.forfeit } : null;
     },
   }) : null;
   const stockTpAggregator = stockEnabled ? new StockTpAggregator() : null;

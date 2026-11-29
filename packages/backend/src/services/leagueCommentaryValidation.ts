@@ -1,0 +1,27 @@
+import { factChoices, type Story, type Voice } from "./leagueCommentaryStory.js";
+
+/** Models select a verified statement and supply a short non-factual aside.
+ * Numeric facts and match-history assertions are never model-authored. */
+export function validateLeagueOutput(raw: string, story: Story, voice: Voice, recent: string[]): { line: string | null; reason: string | null } {
+  const reject = (reason: string) => ({ line: null, reason });
+  let result: unknown;
+  try { result = JSON.parse(raw); } catch { return reject("invalid-json"); }
+  if (!result || typeof result !== "object" || !("factId" in result) || !("colour" in result)) return reject("invalid-shape");
+  const { factId, colour } = result;
+  if (typeof factId !== "string" || !factChoices(story, voice).includes(factId)) return reject("unsupported-fact");
+  if (typeof colour !== "string" || !colour.trim() || colour.length > 100) return reject("invalid-aside");
+  if (/[\p{N}%$€£\n\r]|https?:|\b(?:Dee|Rekt|Ora)\s*[:\u2013\u2014-]/iu.test(colour)) return reject("numbers-or-dialogue");
+  const normalized = colour.toLowerCase();
+  for (const team of [story.teamA, story.teamB]) {
+    const escaped = team.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`\\b${escaped}\\b`, "i").test(colour)) return reject("team-claim");
+  }
+  if (/\b(?:led|lead(?:s|ing)?|trail(?:s|ed|ing)?|equaliz\w*|comeback|recover\w*|scor(?:e[sd]?|ing)|goal[s]?|w[io]n(?:s|ner|ning)?|lost|loser|loss|draw|rall\w*|outperform\w*|price[s]?|percent\w*|basis|bps|momentum|surge\w*|plung\w*|crash\w*|r[io]s[ei]\w*|fell|fall\w*|bull\w*|bear\w*|higher|lower|ahead|behind|dominat\w*|control\w*|on top|in front|unbeaten|unstoppable|certain\w*|definitely|first|last|second|third|double\w*|twice|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|trillion|nil|half|quarter|dozen|triple|all game|throughout|always|never|since kickoff|earlier|previously|still ahead|news|earnings|announc\w*|report\w*|buy|sell|bet|stake|invest\w*|profit\w*|guarantee\w*|insider|rigged|manipulat\w*|kalshi|polymarket)\b/i.test(normalized)) return reject("unverified-claim");
+  const normalizedAside = normalized.replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
+  if (normalizedAside.length < 8) return reject("empty-aside");
+  const prefix = story.event === "full_time" || story.event === "forfeit" ? "" : `${story.current.minute}': `;
+  const line = `${prefix}${story.statements[factId]} ${colour.trim()}`;
+  if (line.length > 280) return reject("too-long");
+  if (recent.some((prior) => prior.toLowerCase() === line.toLowerCase() || prior.toLowerCase().replace(/[^a-z ]/g, "").replace(/\s+/g, " ").includes(normalizedAside))) return reject("repeated-line");
+  return { line, reason: null };
+}

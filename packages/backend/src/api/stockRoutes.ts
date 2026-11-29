@@ -259,7 +259,7 @@ export function buildStockRouter(deps: StockApiDeps): Router {
     try {
       const selected = (await deps.commentary?.rights())?.has(String(id)) ?? false;
       cache(res, 5);
-      res.json({ selected, lines: selected ? await deps.commentary!.getLines(String(id)) : [] });
+      res.json({ selected, lines: selected ? await deps.commentary!.getFeed(String(id)) : [] });
     } catch { res.status(503).json({ error: "Commentary temporarily unavailable" }); }
   });
 

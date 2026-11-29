@@ -8,6 +8,7 @@ type Row = Record<string, unknown>;
 /** In-memory Supabase boundary: preserves unique rows and revision filters. */
 function database() {
   const tables = new Map<string, Row[]>();
+  let failingVoice: string | null = null;
   const client = { from(table: string) {
     let action = "read", payload: Row = {}, single = false;
     const filters: [string, unknown][] = [];
@@ -15,12 +16,22 @@ function database() {
       select() { return query; }, limit() { return query; }, order() { return query; }, gte() { return query; },
       eq(key: string, value: unknown) { filters.push([key, value]); return query; },
       insert(value: Row) { action = "insert"; payload = value; return query; },
+      upsert(value: Row) { action = "upsert"; payload = value; return query; },
       update(value: Row) { action = "update"; payload = value; return query; },
       maybeSingle() { single = true; return query; }, single() { single = true; return query; },
       then(resolve: (result: { data: Row | Row[] | null; error: { code: string } | null }) => unknown) {
         const rows = tables.get(table) ?? []; tables.set(table, rows);
         let found = rows.filter((r) => filters.every(([key, value]) => r[key] === value));
+        if (action === "upsert") {
+          const row = rows.find((r) => r.scope === payload.scope && r.fixture_id === payload.fixture_id && r.minute === payload.minute);
+          if (row) Object.assign(row, structuredClone(payload));
+          else rows.push(structuredClone(payload));
+        }
         if (action === "insert") {
+          if (table === "league_commentary_lines" && payload.voice === failingVoice) {
+            failingVoice = null;
+            return Promise.resolve(resolve({ data: null, error: { code: "temporary-write-failure" } }));
+          }
           if (rows.some((r) => table.endsWith("rounds") ? r.scope === payload.scope && r.round === payload.round : r.event_id === payload.event_id)) {
             return Promise.resolve(resolve({ data: null, error: { code: "23505" } }));
           }
@@ -33,7 +44,7 @@ function database() {
     };
     return query;
   } };
-  return { client: client as unknown as SupabaseClient, tables };
+  return { client: client as unknown as SupabaseClient, tables, failNextVoice: (voice: string) => { failingVoice = voice; } };
 }
 
 function fixture(id: number, round = 0) {
@@ -58,6 +69,94 @@ test("broadcast draws survive restarts and stay separate by round and league", a
     const crypto = create("crypto:season1"); await crypto.start();
     try { await crypto.rights(); assert.equal(db.tables.get("league_commentary_rounds")?.length, 4); } finally { crypto.stop(); }
   } finally { first.stop(); }
+});
+
+async function booth() {
+  const db = database();
+  db.tables.set("league_commentary_rounds", [{ scope: "stocks", round: 0, slots: [{ original: "1", current: "1" }], revision: 0 }]);
+  const f = fixture(1);
+  const prices = { home: 1_000_000n, away: 1_002_500n };
+  const create = () => new LeagueCommentary(db.client, {
+    scope: "stocks", league: "stocks", seasonId: 1n, oracle: "0x0000000000000000000000000000000000000001",
+    client: { readContract: async () => ({ homeStart: 1_000_000n, awayStart: 1_000_000n, homeEnd: prices.home, awayEnd: prices.away, startSubmitted: true, endSubmitted: f.settled }) } as unknown as PublicClient,
+    fixtures: () => [f], scheduled: () => new Map(), symbol: (id) => id === 0 ? "NVDA" : "AAPL", price: (id) => id === 0 ? prices.home : prices.away,
+  });
+  const start = async () => {
+    const service = create();
+    const kickoff = f.kickoffMs;
+    f.kickoffMs = Date.now() + 60_000;
+    await service.start(); await service.rights(); service.stop();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    f.kickoffMs = kickoff;
+    return service;
+  };
+  return { db, f, prices, start, at: (minute: number) => { f.kickoffMs = Date.now() - minute * 60_000 - 100; } };
+}
+
+test("saved observations recover the comeback story and momentum after a restart", async () => {
+  const b = await booth();
+  const first = await b.start();
+  b.at(1); await first.tick();
+  b.prices.home = 1_002_500n; b.at(7); await first.tick();
+  assert.equal((await first.getLines("1")).at(-1)?.event, "equalizer");
+  const restarted = await b.start();
+  b.prices.home = 1_007_500n; b.at(10); await restarted.tick();
+  const comeback = (await restarted.getLines("1")).at(-1)!;
+  assert.equal(comeback.event, "comeback");
+  assert.equal(comeback.facts?.previous?.scoreA, 2);
+  assert.match(comeback.facts!.statements.history, /trailed 0-2/);
+  assert.match(comeback.facts!.statements.momentumA, /since 1'/);
+  assert.equal(b.db.tables.get("league_commentary_observations")?.length, 3);
+});
+
+test("a partial score exchange resumes its original reply after restart", async () => {
+  const b = await booth();
+  const first = await b.start();
+  b.at(1); await first.tick();
+  b.db.failNextVoice("witty");
+  b.prices.home = 1_002_500n; b.at(7); await first.tick();
+  assert.equal((await first.getLines("1")).filter((l) => l.event === "equalizer").length, 1);
+  const restarted = await b.start();
+  b.prices.home = 1_007_500n; b.at(10); await restarted.tick();
+  const replies = (await restarted.getLines("1")).filter((l) => l.event === "equalizer");
+  assert.equal(replies.length, 2);
+  assert.equal(replies[1].voice, "witty");
+  assert.equal(replies[1].minute, 7);
+  await restarted.tick();
+  assert.equal((await restarted.getLines("1")).at(-1)?.event, "comeback");
+});
+
+test("a quiet game records samples without false goals or repeated quiet exchanges", async () => {
+  const b = await booth();
+  const service = await b.start();
+  b.at(1); await service.tick();
+  b.at(5); await service.tick();
+  const count = (await service.getLines("1")).length;
+  b.prices.away += 100n; b.at(6); await service.tick();
+  assert.equal((await service.getLines("1")).length, count);
+  assert.equal(b.db.tables.get("league_commentary_observations")?.length, 3);
+  assert.equal((await service.getLines("1")).filter((l) => l.kind === "score").length, 0);
+});
+
+test("rejected model claims use verified fallback text and record the rejection", async (t) => {
+  const saved = { enabled: process.env.LEAGUE_COMMENTARY_ENABLED, key: process.env.LEAGUE_COMMENTARY_LLM_PRO_API_KEY };
+  process.env.LEAGUE_COMMENTARY_ENABLED = "true";
+  process.env.LEAGUE_COMMENTARY_LLM_PRO_API_KEY = "test-key";
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({
+    choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ factId: "primary", colour: "NVDA has led throughout." }) } }], usage: { total_tokens: 123 },
+  }), { status: 200 }));
+  try {
+    const b = await booth(); const service = await b.start(); b.at(1); await service.tick();
+    const row = b.db.tables.get("league_commentary_lines")!.find((r) => r.voice === "professional")!;
+    assert.equal(row.generation_source, "template");
+    assert.equal(row.rejection_reason, "team-claim");
+    assert.equal(row.tokens_used, 123);
+    assert.equal(String(row.line).includes("throughout"), false);
+  } finally {
+    for (const [key, value] of [["LEAGUE_COMMENTARY_ENABLED", saved.enabled], ["LEAGUE_COMMENTARY_LLM_PRO_API_KEY", saved.key]]) {
+      if (value === undefined) delete process.env[key!]; else process.env[key!] = value;
+    }
+  }
 });
 
 test("void transfers are saved, survive another restart, and keep completed replacements", async () => {
@@ -91,7 +190,7 @@ test("all three voices call stock scores and confirmed forfeits without duplicat
     scope: "stocks", league: "stocks", seasonId: 1n, oracle: "0x0000000000000000000000000000000000000001",
     client: { readContract: async () => ({ homeStart: 1_000_000n, awayStart: 1_000_000n, homeEnd: 0n, awayEnd: 0n, startSubmitted: true, endSubmitted: false }) } as unknown as PublicClient,
     fixtures: () => [f], scheduled: () => new Map(), symbol: (id) => id === 0 ? "NVDA" : "AAPL",
-    price: (id) => id === 0 ? home : 1_005_000n, result: async () => [0, 3],
+    price: (id) => id === 0 ? home : 1_005_000n, result: async () => ({ score: [0, 3], forfeit: true }),
   });
   try {
     await service.start(); await service.rights(); service.stop();
@@ -101,21 +200,23 @@ test("all three voices call stock scores and confirmed forfeits without duplicat
     await service.tick();
     let lines = await service.getLines("1");
     assert.deepEqual(lines.map((l) => l.voice), ["professional", "witty", "analytics"]);
-    assert.ok(lines.every((l) => l.line.includes("NVDA 4-2 AAPL")));
+    assert.ok(lines.some((l) => l.line.includes("NVDA 4-2 AAPL")));
+    assert.ok(lines.every((l) => l.minute === 1 && l.facts?.current.scoreA === 4));
+    assert.ok((await service.getFeed("1")).every((l) => !("facts" in l)));
     await service.tick();
     assert.equal((await service.getLines("1")).length, 3);
     home = 1_030_000n;
     await service.tick();
     lines = await service.getLines("1");
-    assert.equal(lines.length, 6);
-    assert.ok(lines.slice(-3).every((l) => l.kind === "score" && l.line.includes("5-2")));
+    assert.equal(lines.length, 5);
+    assert.ok(lines.slice(-2).every((l) => l.kind === "score" && l.line.includes("5-2")));
     f.settled = true;
     await service.tick();
     lines = await service.getLines("1");
-    assert.equal(lines.length, 9);
-    assert.ok(lines.slice(-3).every((l) => l.kind === "full_time" && l.line.includes("0-3")));
+    assert.equal(lines.length, 8);
+    assert.ok(lines.slice(-3).every((l) => l.kind === "full_time" && l.event === "forfeit" && l.line.includes("0-3") && l.line.includes("forfeit")));
     await service.tick();
-    assert.equal((await service.getLines("1")).length, 9);
+    assert.equal((await service.getLines("1")).length, 8);
   } finally {
     service.stop();
     if (previousEnabled === undefined) delete process.env.LEAGUE_COMMENTARY_ENABLED;
