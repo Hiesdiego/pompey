@@ -49,7 +49,11 @@ import { LiveWsServer } from "./api/wsServer.js";
 import { createSocialDb } from "./lib/supabase.js";
 import { SocialIndexer } from "./services/socialIndexer.js";
 import { CupLeaderboardIndexer } from "./services/cupLeaderboardIndexer.js";
-import { stockConfigured } from "./stockConfig.js";
+import { stockConfigured, stockConfig } from "./stockConfig.js";
+import { LeagueCommentary } from "./services/leagueCommentary.js";
+import { publicClient } from "./lib/rpc.js";
+import { createStockPublicClient } from "./services/stockSnapshotSubmitter.js";
+import { STOCK_TEAMS } from "./services/stockTeams.js";
 import { StockNavPoller } from "./services/stockNavPoller.js";
 import { StockPriceFeed } from "./services/stockPriceFeed.js";
 import { StockSnapshotSubmitter } from "./services/stockSnapshotSubmitter.js";
@@ -177,6 +181,24 @@ async function main(): Promise<void> {
     ? new StockCheckpointSubmitter(stockPriceFeed)
     : null;
   const stockReader = stockEnabled ? new StockChainReader() : null;
+  const cryptoCommentary = new LeagueCommentary(db, {
+    scope: `${config.chainEnv}:crypto:${config.contracts.matchRegistrySeason1}:${config.seasonId}`,
+    league: "crypto", seasonId: config.seasonId, oracle: config.contracts.priceOracle, client: publicClient,
+    fixtures: () => lifecycle.getFixtures(), scheduled: () => lifecycle.getScheduledKickoffs(),
+    symbol: (id) => TICKR_TEAMS.find((t) => t.teamId === id)?.symbol ?? `Team ${id}`,
+    price: (id) => priceFeed.getValidatedPrice(id).scaled,
+  });
+  const stockCommentary = stockLifecycle && stockPriceFeed && stockReader ? new LeagueCommentary(db, {
+    scope: `${stockConfig.chainEnv}:stocks:${stockConfig.contracts.matchRegistry}:${stockConfig.seasonId}`,
+    league: "stocks", seasonId: stockConfig.seasonId, oracle: stockConfig.contracts.priceOracle, client: createStockPublicClient(),
+    fixtures: () => stockLifecycle.getFixtures(), scheduled: () => stockLifecycle.getScheduledKickoffs(),
+    symbol: (id) => STOCK_TEAMS.find((t) => t.teamId === id)?.ticker ?? `Team ${id}`,
+    price: (id) => stockPriceFeed.getValidatedPrice(id).scaled,
+    result: async (id) => {
+      const result = await stockReader.getStockFixtureResult(stockConfig.seasonId, id);
+      return result && !result.voided ? [result.homeGoals, result.awayGoals] : null;
+    },
+  }) : null;
   const stockTpAggregator = stockEnabled ? new StockTpAggregator() : null;
   const stockMarketEnabled = stockMarketConfigured();
   const stockListService = stockMarketEnabled ? new StockListService() : null;
@@ -335,7 +357,7 @@ async function main(): Promise<void> {
     next();
   });
   app.use(express.json());
-  app.use(buildRouter({ reader, lifecycle, priceFeed, cupPriceFeed, coingecko, chainCache, health: buildHealth }));
+  app.use(buildRouter({ reader, lifecycle, priceFeed, cupPriceFeed, coingecko, chainCache, commentary: cryptoCommentary, health: buildHealth }));
   if (stockEnabled && stockLifecycle && stockPriceFeed && stockNavPoller && stockReader && stockTpAggregator) {
     app.use(buildStockRouter({
       reader: stockReader,
@@ -343,6 +365,7 @@ async function main(): Promise<void> {
       priceFeed: stockPriceFeed,
       navPoller: stockNavPoller,
       tpAggregator: stockTpAggregator,
+      commentary: stockCommentary,
     }));
   }
   if (stockMarketEnabled && stockListService && stockMarketReader) {
@@ -435,6 +458,10 @@ async function main(): Promise<void> {
       try { await cupCommentary.start(); }
       catch (err) { logger.error("[backend] cup commentary failed to start", { error: String(err) }); }
     }
+    for (const commentary of [cryptoCommentary, stockCommentary]) {
+      try { await commentary?.start(); }
+      catch (err) { logger.error("[backend] league commentary failed to start", { error: String(err) }); }
+    }
     try {
       checkpointSubmitter.start();
     } catch (err) {
@@ -499,6 +526,8 @@ async function main(): Promise<void> {
     lifecycle.stop();
     cupLifecycle?.stop();
     cupCommentary?.stop();
+    cryptoCommentary.stop();
+    stockCommentary?.stop();
     checkpointSubmitter.stop();
     factoryKeeper.stop();
     previousFactoryKeeper?.stop();

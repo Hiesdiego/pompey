@@ -1,6 +1,7 @@
 
 "use client";
 
+import { LeagueCommentaryPanel } from "../../../components/LeagueCommentaryPanel";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -359,6 +360,7 @@ export default function MatchPage() {
         </button>
       )}
 
+      <LeagueCommentaryPanel league="crypto" fixtureId={fixture.fixtureId} selected={fixture.commentarySelected} settled={fixture.settled} voided={fixture.voided} />
       {status === "live" && <div className="mb-6"><LiveMatchPanel key={fixture.fixtureId} fixture={fixture} snapshot={snapshot ? { homeStart: snapshot.homeStart, awayStart: snapshot.awayStart } : null} prices={prices} pricesFresh={pricesFresh} projectedScore={score} windowEndMs={windowEndMs} /></div>}
       {(status === "settled" || status === "voided") && <div className="mb-6"><PostMatchPanel fixture={fixture} pool={pool} snapshot={snapshot} playerAddress={playerAddress} onClaimed={handleStaked} /></div>}
       {status === "settled" && <OracleAuditCard fixture={fixture} snapshot={snapshot} scoreline={settledScoreline} />}

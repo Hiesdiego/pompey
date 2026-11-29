@@ -9,6 +9,7 @@ import { TICKR_TEAMS } from "@tickr/shared";
 import { config } from "../config.js";
 import { logger } from "../lib/logger.js";
 import type { ChainReader } from "./readClient.js";
+import type { LeagueCommentary } from "../services/leagueCommentary.js";
 import type { MatchLifecycle } from "../services/matchLifecycle.js";
 import type { PriceFeed } from "../services/priceFeed.js";
 import type { CoingeckoPoller } from "../services/coingecko.js";
@@ -40,6 +41,7 @@ export interface HealthReport {
 }
 
 export interface ApiDeps {
+  commentary?: LeagueCommentary | null;
   reader: ChainReader;
   lifecycle: MatchLifecycle;
   priceFeed: PriceFeed;
@@ -63,7 +65,8 @@ function serializeFixture(
     settled: boolean;
     voided: boolean;
   },
-  scheduledKickoffMs: number | null
+  scheduledKickoffMs: number | null,
+  commentarySelected = false
 ) {
   const home = TICKR_TEAMS.find((t) => t.teamId === f.homeTeamId);
   const away = TICKR_TEAMS.find((t) => t.teamId === f.awayTeamId);
@@ -82,6 +85,7 @@ function serializeFixture(
       scheduledKickoffMs !== null ? new Date(scheduledKickoffMs).toISOString() : null,
     settled: f.settled,
     voided: f.voided,
+    commentarySelected,
   };
 }
 
@@ -261,12 +265,13 @@ export function buildRouter(deps: ApiDeps): Router {
     }
   });
 
-  router.get("/api/fixtures", (_req: Request, res: Response) => {
+  router.get("/api/fixtures", async (_req: Request, res: Response) => {
     try {
       const fixtures = deps.lifecycle.getFixtures();
       const scheduled = deps.lifecycle.getScheduledKickoffs();
+      const rights = await deps.commentary?.rights().catch(() => new Set<string>());
       res.json(
-        fixtures.map((f) => serializeFixture(f, scheduled.get(f.fixtureId) ?? null))
+        fixtures.map((f) => serializeFixture(f, scheduled.get(f.fixtureId) ?? null, rights?.has(String(f.fixtureId))))
       );
     } catch (err) {
       logger.warn("[api] getFixtures failed", { error: String(err) });
@@ -274,7 +279,7 @@ export function buildRouter(deps: ApiDeps): Router {
     }
   });
 
-  router.get("/api/fixtures/:id", (req: Request, res: Response) => {
+  router.get("/api/fixtures/:id", async (req: Request, res: Response) => {
     try {
       const id = BigInt(String(req.params.id));
       const f = deps.lifecycle.getFixtures().find((x) => x.fixtureId === id);
@@ -283,10 +288,21 @@ export function buildRouter(deps: ApiDeps): Router {
         return;
       }
       const scheduled = deps.lifecycle.getScheduledKickoffs().get(id) ?? null;
-      res.json(serializeFixture(f, scheduled));
+      const rights = await deps.commentary?.rights().catch(() => new Set<string>());
+      res.json(serializeFixture(f, scheduled, rights?.has(String(id))));
     } catch {
       res.status(404).json({ error: "fixture not found" });
     }
+  });
+
+  router.get("/api/fixtures/:id/commentary", async (req: Request, res: Response) => {
+    let id: bigint;
+    try { id = BigInt(String(req.params.id)); } catch { res.status(400).json({ error: "invalid fixture id" }); return; }
+    if (!deps.lifecycle.getFixtures().some((f) => f.fixtureId === id)) { res.status(404).json({ error: "fixture not found" }); return; }
+    try {
+      const selected = (await deps.commentary?.rights())?.has(String(id)) ?? false;
+      res.json({ selected, lines: selected ? await deps.commentary!.getLines(String(id)) : [] });
+    } catch { res.status(503).json({ error: "Commentary temporarily unavailable" }); }
   });
 
   router.get("/api/fixtures/:id/pool", async (req: Request, res: Response) => {

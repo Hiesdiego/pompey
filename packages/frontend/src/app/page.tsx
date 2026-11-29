@@ -1,5 +1,6 @@
 "use client";
 
+import { CommentaryBadge } from "../components/CommentaryBadge";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
@@ -322,7 +323,7 @@ function LiveFixtureCard({ fixture, prices }: { fixture: ApiFixture; prices: Rec
       <div className="rounded-2xl border border-black/[.06] bg-black/[.025] px-4 py-3 text-center dark:border-white/[.07] dark:bg-white/[.025]"><p className="font-display text-2xl font-extrabold tabular-nums">{score ? `${score[0]}:${score[1]}` : "– : –"}</p><p className="mt-1 text-[9px] font-bold uppercase tracking-widest text-zinc-400">Live score</p></div>
       <div className="min-w-0 text-right"><div className="flex justify-end"><TeamBadge teamId={fixture.away.teamId} size={34} showName={false} /></div><p className="mt-2 truncate text-sm font-bold">{fixture.away.name}</p><p className={`mt-0.5 text-xs font-bold tabular-nums ${a === null ? "text-zinc-400" : a >= 0 ? "text-emerald-500" : "text-red-500"}`}>{a === null ? "Waiting for price" : formatSignedPct(a)}</p></div>
     </div>
-    <div className="mt-4 flex items-center justify-between border-t border-black/[.06] pt-3 text-xs dark:border-white/[.07]"><span className="font-semibold text-zinc-500">Matchday {fixture.matchdayIndex + 1}</span><span className="inline-flex items-center gap-1 font-bold text-[#2E7CF6]">Open match <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" /></span></div>
+    <div className="mt-4 flex items-center justify-between border-t border-black/[.06] pt-3 text-xs dark:border-white/[.07]"><span className="font-semibold text-zinc-500">Matchday {fixture.matchdayIndex + 1} <CommentaryBadge selected={fixture.commentarySelected} voided={fixture.voided} /></span><span className="inline-flex items-center gap-1 font-bold text-[#2E7CF6]">Open match <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" /></span></div>
   </Link>;
 }
 

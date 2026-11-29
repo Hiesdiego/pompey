@@ -1,5 +1,6 @@
 "use client";
 
+import { CommentaryBadge } from "./CommentaryBadge";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useTickr } from "../hooks/useTickr";
@@ -49,5 +50,5 @@ export function StockPredictions({ fixtures }: { fixtures: StockApiFixture[] }) 
   if (!playerAddress || positions.isLoading) return <p role="status">Loading your stock predictions…</p>;
   if (positions.isError) return <p role="alert">Your stock predictions are unavailable. <button onClick={() => void positions.refetch()} className="underline">Retry</button></p>;
   if (!positions.data?.length) return <EmptyState title="Your next prediction starts here" message="Choose a stock match to back a team or a draw." />;
-  return <div className="grid gap-3 sm:grid-cols-2">{positions.data.map(({ fixture: f, stakes, action }) => <Link key={`${f.seasonId}:${f.fixtureId}`} href={`/stocks/match/${f.fixtureId}`} className="glass rounded-2xl p-5 hover:ring-1 hover:ring-blue-500"><h3 className="font-semibold">{f.home?.name} vs {f.away?.name}</h3><p className="mt-2 text-sm text-zinc-500">{stakes.map((s, o) => s > 0n ? `${[f.home?.symbol ?? "Home", "Draw", f.away?.symbol ?? "Away"][o]}: ${formatTick(s)} TICK` : null).filter(Boolean).join(" · ")}</p><p className="mt-3 text-sm font-semibold text-blue-600 dark:text-blue-300">{action}</p></Link>)}</div>;
+  return <div className="grid gap-3 sm:grid-cols-2">{positions.data.map(({ fixture: f, stakes, action }) => <Link key={`${f.seasonId}:${f.fixtureId}`} href={`/stocks/match/${f.fixtureId}`} className="glass rounded-2xl p-5 hover:ring-1 hover:ring-blue-500"><h3 className="font-semibold">{f.home?.name} vs {f.away?.name} <CommentaryBadge selected={f.commentarySelected} voided={f.voided} /></h3><p className="mt-2 text-sm text-zinc-500">{stakes.map((s, o) => s > 0n ? `${[f.home?.symbol ?? "Home", "Draw", f.away?.symbol ?? "Away"][o]}: ${formatTick(s)} TICK` : null).filter(Boolean).join(" · ")}</p><p className="mt-3 text-sm font-semibold text-blue-600 dark:text-blue-300">{action}</p></Link>)}</div>;
 }

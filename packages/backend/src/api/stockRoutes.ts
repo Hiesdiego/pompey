@@ -45,8 +45,10 @@ import type { StockPriceFeed } from "../services/stockPriceFeed.js";
 import type { StockTpAggregator } from "../services/stockTpAggregator.js";
 import type { StockNavPoller } from "../services/stockNavPoller.js";
 import { scaledToPrice } from "../lib/priceMath.js";
+import type { LeagueCommentary } from "../services/leagueCommentary.js";
 
 export interface StockApiDeps {
+  commentary?: LeagueCommentary | null;
   reader: StockChainReader;
   lifecycle: StockMatchLifecycle;
   priceFeed: StockPriceFeed;
@@ -87,6 +89,7 @@ function stockRateLimit(maxPerMinute = 120): (req: Request, res: Response, next:
 }
 
 export interface SerializeStockFixtureOpts {
+  commentarySelected?: boolean;
   forfeitingTeamId?: number | null;
   voided?: boolean;
   homeGoals?: number | null;
@@ -142,6 +145,7 @@ function serializeStockFixture(f: StockFixtureView, opts: SerializeStockFixtureO
     forfeit: forfeitingTeamId !== null,
     forfeitingTeamId,
     voided: opts.voided ?? false,
+    commentarySelected: opts.commentarySelected ?? false,
     homeGoals,
     awayGoals,
   };
@@ -174,6 +178,7 @@ export function buildStockRouter(deps: StockApiDeps): Router {
     const fixtures = deps.lifecycle.getFixtures();
     const scheduled = deps.lifecycle.getScheduledKickoffs();
     const out = [];
+    const rights = await deps.commentary?.rights().catch(() => new Set<string>());
     for (const f of fixtures) {
       const forfeitingTeamId = forfeits.get(f.fixtureId.toString()) ?? null;
       let homeGoals: number | null = null;
@@ -196,7 +201,7 @@ export function buildStockRouter(deps: StockApiDeps): Router {
           });
         }
       }
-      out.push(serializeStockFixture(f, { forfeitingTeamId, voided: f.voided, homeGoals, awayGoals, scheduledKickoffMs: scheduled.get(f.fixtureId) ?? null }));
+      out.push(serializeStockFixture(f, { commentarySelected: rights?.has(String(f.fixtureId)), forfeitingTeamId, voided: f.voided, homeGoals, awayGoals, scheduledKickoffMs: scheduled.get(f.fixtureId) ?? null }));
     }
     res.json(out);
   });
@@ -237,6 +242,7 @@ export function buildStockRouter(deps: StockApiDeps): Router {
     }
     res.json(
       serializeStockFixture(f, {
+        commentarySelected: !voided && ((await deps.commentary?.rights().catch(() => new Set<string>()))?.has(String(id)) ?? false),
         forfeitingTeamId: forfeitingTeamId ?? null,
         voided,
         homeGoals: result?.homeGoals ?? null,
@@ -244,6 +250,17 @@ export function buildStockRouter(deps: StockApiDeps): Router {
         scheduledKickoffMs: deps.lifecycle.getScheduledKickoffs().get(id) ?? null,
       })
     );
+  });
+
+  router.get("/api/stocks/fixtures/:id/commentary", async (req: Request, res: Response) => {
+    let id: bigint;
+    try { id = BigInt(String(req.params.id)); } catch { res.status(400).json({ error: "invalid fixture id" }); return; }
+    if (!deps.lifecycle.getFixtures().some((f) => f.fixtureId === id)) { res.status(404).json({ error: "fixture not found" }); return; }
+    try {
+      const selected = (await deps.commentary?.rights())?.has(String(id)) ?? false;
+      cache(res, 5);
+      res.json({ selected, lines: selected ? await deps.commentary!.getLines(String(id)) : [] });
+    } catch { res.status(503).json({ error: "Commentary temporarily unavailable" }); }
   });
 
   router.get("/api/stocks/fixtures/:id/pool", async (req: Request, res: Response) => {

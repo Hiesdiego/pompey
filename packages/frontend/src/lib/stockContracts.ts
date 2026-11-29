@@ -296,6 +296,7 @@ export interface StockApiFixtureTeam {
 }
 
 export interface StockApiFixture {
+  commentarySelected?: boolean;
   fixtureId: string;
   seasonId: string;
   home: StockApiFixtureTeam | null;

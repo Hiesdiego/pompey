@@ -1,5 +1,6 @@
 "use client";
 
+import { LeagueCommentaryPanel } from "../../../../components/LeagueCommentaryPanel";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -476,6 +477,7 @@ export default function StockMatchPage() {
         </button>
       )}
 
+      <LeagueCommentaryPanel league="stocks" fixtureId={fixture.fixtureId} selected={fixture.commentarySelected} settled={fixture.settled} voided={fixture.voided} />
       {status === "live" && <div className="mb-6"><StockLiveMatchPanel fixture={fixture} snapshot={snapshot ? { homeStart: snapshot.homeStart, awayStart: snapshot.awayStart } : null} livePrices={livePrices} pricesFresh={pricesFresh} projectedScore={score} windowEndMs={windowEndMs} volatile={volatile} /></div>}
       {(status === "settled" || status === "forfeit" || status === "voided") && <div className="mb-6"><StockPostMatchPanel fixture={fixture} pool={pool} snapshot={snapshot} playerAddress={playerAddress} onClaimed={handleStaked} /></div>}
       {(status === "settled" || status === "forfeit") && <StockOracleAuditCard fixture={fixture} snapshot={snapshot} scoreline={auditScoreline} />}

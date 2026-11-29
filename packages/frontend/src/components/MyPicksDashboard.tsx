@@ -1,5 +1,6 @@
 "use client";
 
+import { CommentaryBadge } from "./CommentaryBadge";
 import { useEffect, useMemo, useState } from "react";
 import { usePrivy } from "@privy-io/react-auth";
 import Link from "next/link";
@@ -110,7 +111,7 @@ export function MyPicksDashboard({ markets, fixtures, teams }: {
           <p className="mt-2 flex items-center gap-1 text-xs text-zinc-500"><Clock3 className="h-3.5 w-3.5" /> Closes {formatUtcDateTime(market.bettingCloseTime * 1000)}{staked > 0n ? ` · ${formatTick(staked)} TICK staked` : ""}</p>
         </Link>;
       })}
-      {nextFixture.slice(0, 2).map(({ fixture, stakes }) => <Link key={fixture.fixtureId} href={`/match/${fixture.fixtureId}`} className="group rounded-2xl border border-black/[.07] bg-white/80 p-4 transition hover:border-[#2E7CF6]/50 dark:border-white/[.08] dark:bg-white/[.04]"><div className="flex justify-between gap-3"><span className="text-xs font-bold text-[#2E7CF6]">Fixture #{fixture.fixtureId}</span><ArrowRight className="h-4 w-4 group-hover:translate-x-1" /></div><p className="mt-2 font-bold">{fixture.home?.symbol ?? "TBA"} vs {fixture.away?.symbol ?? "TBA"}</p><p className="mt-2 text-xs text-zinc-500">{stakes.map((s, i) => s > 0n ? `${["Home", "Draw", "Away"][i]} ${formatTick(s)} TICK` : "").filter(Boolean).join(" · ")}</p></Link>)}
+      {nextFixture.slice(0, 2).map(({ fixture, stakes }) => <Link key={fixture.fixtureId} href={`/match/${fixture.fixtureId}`} className="group rounded-2xl border border-black/[.07] bg-white/80 p-4 transition hover:border-[#2E7CF6]/50 dark:border-white/[.08] dark:bg-white/[.04]"><div className="flex justify-between gap-3"><span className="text-xs font-bold text-[#2E7CF6]">Fixture #{fixture.fixtureId} <CommentaryBadge selected={fixture.commentarySelected} voided={fixture.voided} /></span><ArrowRight className="h-4 w-4 group-hover:translate-x-1" /></div><p className="mt-2 font-bold">{fixture.home?.symbol ?? "TBA"} vs {fixture.away?.symbol ?? "TBA"}</p><p className="mt-2 text-xs text-zinc-500">{stakes.map((s, i) => s > 0n ? `${["Home", "Draw", "Away"][i]} ${formatTick(s)} TICK` : "").filter(Boolean).join(" · ")}</p></Link>)}
     </div>
     {loaded && !active.length && !fixturePicks.length && <p className="mt-5 flex items-center gap-2 text-sm text-zinc-500"><ListChecks className="h-4 w-4" /> No picks in the current window. <Link href="/markets" className="font-bold text-[#2E7CF6]">Explore markets</Link></p>}
     <div className="mt-5 flex flex-wrap gap-3 border-t border-black/[.08] pt-4 text-xs font-bold dark:border-white/[.08]"><Link href="/claims" className="inline-flex items-center gap-1 text-[#2E7CF6]"><Wallet className="h-4 w-4" /> Check claimable payouts <ArrowRight className="h-3 w-3" /></Link>{profile?.username && <Link href={`/${profile.username}`} className="text-zinc-500">Full prediction record →</Link>}</div>

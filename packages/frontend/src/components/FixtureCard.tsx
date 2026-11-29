@@ -15,6 +15,7 @@ import { getMatchDurationMs } from "../lib/matchConfig";
 import type { ApiFixture, ApiPool } from "../lib/api";
 import { api } from "../lib/api";
 import { TeamBadge } from "./TeamBadge";
+import { CommentaryBadge } from "./CommentaryBadge";
 import { Countdown } from "./Countdown";
 import { QuickStakeChips, QuickStakeSheet, type QuickStakeOutcome } from "./QuickStake";
 
@@ -163,7 +164,7 @@ export function FixtureCard({
     >
       <div className="mb-3 flex items-center justify-between">
         <span className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500 dark:text-zinc-500">
-          Matchday {fixture.matchdayIndex + 1}
+          <span className="inline-flex items-center gap-2">Matchday {fixture.matchdayIndex + 1}<CommentaryBadge selected={fixture.commentarySelected} voided={fixture.voided} /></span>
         </span>
         <StatusPill status={status} kickoffMs={pillMs} />
       </div>

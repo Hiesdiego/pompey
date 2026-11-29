@@ -68,6 +68,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { CommentaryBadge } from "./CommentaryBadge";
 import { Clock } from "lucide-react";
 import { cn } from "../lib/cn";
 import { isoToMs } from "../lib/format";
@@ -278,7 +279,7 @@ export function StockFixtureCard({
       >
         <div className="mb-3 flex items-center justify-between">
           <span className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500 dark:text-zinc-500">
-            {roundLabel}
+            <span className="inline-flex items-center gap-2">{roundLabel}<CommentaryBadge selected={fixture.commentarySelected} voided={fixture.voided} /></span>
           </span>
           <StatusPill status={status} kickoffMs={pillMs} />
         </div>

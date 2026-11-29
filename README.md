@@ -96,6 +96,8 @@ Commentary is entertainment and analysis; official results and payouts come from
 
 For setup, apply [cup-commentary.sql](packages/backend/sql/cup-commentary.sql), configure Supabase and the `COMMENTARY_*` variables in [the backend environment example](packages/backend/.env.example), and restart the backend. Existing databases also need the SQL update permitting longer previews and verdicts. See [AI commentators](https://docs.tickrbase.top/ai-commentators) and [Commentary setup](https://docs.tickrbase.top/commentary-setup).
 
+Stock and crypto league rounds also draw 1–3 games for Dee, Rekt and Ora. Apply [league-commentary.sql](packages/backend/sql/league-commentary.sql) and restart the backend to enable saved broadcast rights and commentary feeds. The backend draws upcoming games once per league, registry, season and round; completed rounds are not backfilled. Selected cards display a TV badge, and the match page carries the booth feed. A voided stock game's rights move to the next unselected game with a future kickoff in the same round; if none remains, the slot closes. Forfeits keep their rights. Live scores use each league's oracle rules, and final calls wait for confirmed results. League models reuse `COMMENTARY_LLM_*`; optional `LEAGUE_COMMENTARY_*` settings override those values. Daily and match token limits apply separately to each league, with template commentary when models are disabled or the allowance is exhausted.
+
 ## 🏟 Markets beyond fixtures
 
 Anyone can create a prediction market from five on-chain templates:

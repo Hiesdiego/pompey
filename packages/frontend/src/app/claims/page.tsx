@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { CommentaryBadge } from "../../components/CommentaryBadge";
 import { CheckCircle2, Loader2, Wallet } from "lucide-react";
 import type { Address } from "viem";
 import { useTickr } from "../../hooks/useTickr";
@@ -402,6 +403,7 @@ export default function ClaimsPage() {
                       <span className="text-zinc-400 dark:text-zinc-600">vs</span>
                       <TeamBadge teamId={c.fixture.away.teamId} size={24} showName={false} />
                       <span className="hidden sm:inline">{c.fixture.away.name}</span>
+                      <CommentaryBadge selected={c.fixture.commentarySelected} voided={c.fixture.voided} />
                     </div>
                   )}
                   <span className="font-display text-xs tabular-nums text-zinc-500 dark:text-zinc-500">

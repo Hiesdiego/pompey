@@ -17,6 +17,7 @@ export interface ApiFixtureTeam {
 }
 
 export interface ApiFixture {
+  commentarySelected?: boolean;
   fixtureId: string;
   seasonId: string;
   home: ApiFixtureTeam | null;
