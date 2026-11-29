@@ -394,21 +394,16 @@ export default function StockMatchPage() {
     : null;
   const finalScore: [number, number] | null = (() => {
     if (fixture.voided) return null;
+    if (fixture.homeGoals !== null && fixture.homeGoals !== undefined &&
+        fixture.awayGoals !== null && fixture.awayGoals !== undefined) {
+      return [fixture.homeGoals, fixture.awayGoals];
+    }
     if (fixture.forfeit) {
       return forfeitScoreline(
         fixture.forfeitingTeamId === fixture.home.teamId ? "home" : "away"
       );
     }
-    if (fixture.homeGoals !== null && fixture.homeGoals !== undefined &&
-        fixture.awayGoals !== null && fixture.awayGoals !== undefined) {
-      return [fixture.homeGoals, fixture.awayGoals];
-    }
-    if (!snapshot || !snapshot.endSubmitted) return null;
-    const hp = pctOf(snapshot.homeStart, snapshot.homeEnd);
-    const ap = pctOf(snapshot.awayStart, snapshot.awayEnd);
-    if (hp === null || ap === null) return null;
-    const s = stockScoreline(hp, ap);
-    return [s.homeGoals, s.awayGoals];
+    return null;
   })();
   const score = status === "live"
     ? liveScore ? [liveScore.homeGoals, liveScore.awayGoals] as [number, number] : null

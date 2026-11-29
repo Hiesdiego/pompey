@@ -1,5 +1,7 @@
 "use client";
 
+import { scoreFromSnapshot } from "@tickr/shared/matchScore";
+
 import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -134,18 +136,10 @@ export default function FixturesPage() {
     return () => { alive = false; };
   }, [scoreIds]);
 
-  // Stock snapshots: only live stock fixtures, and settled stock fixtures
-  // whose API scoreline is missing, need an on-chain read. Settled stock
-  // cards normally show homeGoals and awayGoals from /api/stocks/fixtures,
-  // so they need no snapshot at all. Live cards have no goals yet, so the
-  // page derives the livescore from the kickoff snapshot plus live NAV
-  // prices, exactly like scoreFor does for crypto.
-  const stockScoreIds = useMemo(() => (stockFixtures ?? []).filter((f) => {
-    const status = stockFixtureStatus(f, fixtureUpdates[f.fixtureId]);
-    if (status === "live") return true;
-    if (status !== "settled" && status !== "forfeit") return false;
-    return f.homeGoals === null || f.homeGoals === undefined || f.awayGoals === null || f.awayGoals === undefined;
-  }).map((f) => f.fixtureId).join(","), [stockFixtures, fixtureUpdates]);
+  // Settled stock cards use recorded API goals; snapshots are only for live projections.
+  const stockScoreIds = useMemo(() => (stockFixtures ?? [])
+    .filter((f) => stockFixtureStatus(f, fixtureUpdates[f.fixtureId]) === "live")
+    .map((f) => f.fixtureId).join(","), [stockFixtures, fixtureUpdates]);
   const [stockSnapshots, setStockSnapshots] = useState<Record<string, FixtureSnapshot>>({});
   useEffect(() => {
     if (!stockScoreIds || !STOCK_CONTRACTS.priceOracle) return;
@@ -161,24 +155,25 @@ export default function FixturesPage() {
     if (!fixture.home || !fixture.away) return null;
     const status = fixtureStatus(fixture); const snapshot = snapshots[fixture.fixtureId];
     if (!snapshot?.startSubmitted) return null;
+    if (status === "settled") return snapshot.endSubmitted
+      ? scoreFromSnapshot(snapshot.homeStart, snapshot.awayStart, snapshot.homeEnd, snapshot.awayEnd) : null;
     const pct = (start: bigint, current: number | bigint | null) => {
       if (current === null || start <= 0n) return null;
       const startPrice = Number(start) / 10 ** PRICE_DECIMALS;
       const currentPrice = typeof current === "bigint" ? Number(current) / 10 ** PRICE_DECIMALS : current;
       return startPrice > 0 ? ((currentPrice - startPrice) / startPrice) * 100 : null;
     };
-    const h = status === "settled" && snapshot.endSubmitted ? pct(snapshot.homeStart, snapshot.homeEnd) : status === "live" ? pct(snapshot.homeStart, prices[fixture.home.symbol] ?? null) : null;
-    const a = status === "settled" && snapshot.endSubmitted ? pct(snapshot.awayStart, snapshot.awayEnd) : status === "live" ? pct(snapshot.awayStart, prices[fixture.away.symbol] ?? null) : null;
+    const h = status === "live" ? pct(snapshot.homeStart, prices[fixture.home.symbol] ?? null) : null;
+    const a = status === "live" ? pct(snapshot.awayStart, prices[fixture.away.symbol] ?? null) : null;
     return h === null || a === null ? null : normalizeScoreline(roundPctLikeOracle(h), roundPctLikeOracle(a));
   };
 
   const stockScoreFor = (fixture: StockApiFixture): [number, number] | null => {
     if (!fixture.home || !fixture.away) return null;
     const status = stockFixtureStatus(fixture, fixtureUpdates[fixture.fixtureId]);
-    // Settled cards show the API scoreline; only derive one here when the
-    // API sent no goals. Upcoming, TBD and awaiting cards show no score.
+    // Settled cards show only recorded API goals.
     if (status === "settled" || status === "forfeit") {
-      if (fixture.homeGoals !== null && fixture.homeGoals !== undefined && fixture.awayGoals !== null && fixture.awayGoals !== undefined) return null;
+      return null;
     } else if (status !== "live") {
       return null;
     }

@@ -62,6 +62,7 @@ import {
   arenaClashQuestionFor,
   arenaDisplaySymbol,
   clashScoreline,
+  settledClashScoreline,
   isBlitzWindow,
   type ClashSummary,
 } from "../lib/arenaContracts";
@@ -134,10 +135,7 @@ export function MemeClashCard({ clash }: { clash: ClashSummary }) {
       : clash.liveMemeGoals !== null && clash.liveOppGoals !== null
         ? { memeGoals: clash.liveMemeGoals, oppGoals: clash.liveOppGoals }
         : null;
-  const finalScore =
-    clash.memeMovePct !== null && clash.oppMovePct !== null
-      ? clashScoreline(clash.memeMovePct, clash.oppMovePct)
-      : null;
+  const finalScore = settledClashScoreline(clash);
   const centreScore = status === "inplay" ? liveScore : status === "settled" ? finalScore : null;
   const showCentreScore = (status === "inplay" || status === "settled") && centreScore !== null;
   const cardLabel = `Memes · Clash${clash.cupTie && clash.cup ? ` · Cup Round ${clash.cup.round + 1}` : ""}`;

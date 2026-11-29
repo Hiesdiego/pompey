@@ -291,9 +291,9 @@ export default function MatchPage() {
     ? priceMovePct(snapshot.awayStart, snapshot.awayEnd)
     : status === "live" && pricesFresh ? priceMovePct(snapshot?.awayStart ?? 0n, prices[fixture.away.symbol]) : null;
 
-  const score = settledScoreline
+  const score = status === "settled" && settledScoreline
     ? [settledScoreline.homeGoals, settledScoreline.awayGoals] as [number, number]
-    : homeMove !== null && awayMove !== null
+    : status === "live" && homeMove !== null && awayMove !== null
       ? normalizeScoreline(roundPctLikeOracle(homeMove), roundPctLikeOracle(awayMove))
       : null;
 

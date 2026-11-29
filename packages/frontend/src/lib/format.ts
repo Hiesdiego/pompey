@@ -48,10 +48,10 @@ export function formatSignedPct(pct: number, digits = 2): string {
 /**
  * Round a raw % change to goals exactly like
  * PriceOracle._roundedPercentChange (v0.3: 1 goal = 0.5%, round-half-up on
- * |bps| at the 25bps threshold).
+ * |bps| at the 25bps threshold, after truncating to integer bps).
  */
 export function roundPctLikeOracle(pct: number): number {
-  const bps = Math.round(Math.abs(pct) * 100);
+  const bps = Math.trunc(Math.abs(pct) * 100);
   const goals = Math.floor((bps + 25) / 50);
   return pct < 0 ? -goals : goals;
 }

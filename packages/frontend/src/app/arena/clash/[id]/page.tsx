@@ -11,6 +11,7 @@ import {
   arenaDisplaySymbol,
   baseStonkTokenUrl,
   clashScoreline,
+  settledClashScoreline,
   cupRoundLabel,
   isBlitzWindow,
   type ClashDetail,
@@ -205,10 +206,9 @@ export default function ArenaClashPage() {
       : clash.liveMemeGoals !== null && clash.liveOppGoals !== null
         ? [clash.liveMemeGoals, clash.liveOppGoals]
         : null;
-  const finalScore: [number, number] | null =
-    clash.memeMovePct !== null && clash.oppMovePct !== null
-      ? (() => { const s = clashScoreline(clash.memeMovePct, clash.oppMovePct); return [s.memeGoals, s.oppGoals]; })()
-      : null;
+  const settledGoals = settledClashScoreline(clash);
+  const finalScore: [number, number] | null = settledGoals
+    ? [settledGoals.memeGoals, settledGoals.oppGoals] : null;
   const score: [number, number] | null =
     status === "inplay" ? liveScore : status === "settled" ? finalScore : null;
   const auditScoreline = status === "settled" && finalScore

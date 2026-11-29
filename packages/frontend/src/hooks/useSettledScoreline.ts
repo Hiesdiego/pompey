@@ -27,6 +27,7 @@ export function useSettledScoreline(
   settled: boolean
 ): { scoreline: SettledScoreline | null; loading: boolean } {
   const [scoreline, setScoreline] = useState<SettledScoreline | null>(null);
+  const [loadedFixtureId, setLoadedFixtureId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -39,6 +40,8 @@ export function useSettledScoreline(
     if (!oracle) return;
 
     let alive = true;
+    setScoreline(null);
+    setLoadedFixtureId(null);
     setLoading(true);
 
     (async () => {
@@ -57,6 +60,7 @@ export function useSettledScoreline(
         const latest = logs[logs.length - 1];
         if (latest) {
           const a = latest.args as any;
+          setLoadedFixtureId(fixtureId);
           setScoreline({
             homeGoals: Number(a.homeGoals),
             awayGoals: Number(a.awayGoals),
@@ -81,5 +85,5 @@ export function useSettledScoreline(
     };
   }, [fixtureId, settled]);
 
-  return { scoreline, loading };
+  return { scoreline: settled && loadedFixtureId === fixtureId ? scoreline : null, loading };
 }

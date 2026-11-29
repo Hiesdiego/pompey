@@ -68,7 +68,9 @@
  * Never import from the @tickr/shared barrel. Direct module paths only.
  */
 
-import type { Address } from "viem";
+import { parseUnits, type Address } from "viem";
+import { scoreFromSnapshot } from "@tickr/shared/matchScore";
+import { roundPctLikeOracle } from "./format";
 import { BACKEND_API_URL } from "./contracts";
 import { formatUtcDateTime } from "./utcTime";
 
@@ -130,9 +132,7 @@ export function opponentKindFromCode(code: number): ArenaOpponentKind {
  * threshold. Returns a signed goal count, negative when price fell.
  */
 export function roundPctLikeOracleArena(pct: number): number {
-  const bps = Math.round(Math.abs(pct) * 100);
-  const goals = Math.floor((bps + 25) / 50);
-  return pct < 0 ? -goals : goals;
+  return roundPctLikeOracle(pct);
 }
 
 /**
@@ -164,6 +164,23 @@ export function clashScoreline(
     roundPctLikeOracleArena(oppMovePct)
   );
   return { memeGoals, oppGoals };
+}
+
+/** Meme contracts record prices and a Yes/No winner, not football goals.
+ * Derive display goals from those exact recorded prices, using integer math. */
+export function settledClashScoreline(clash: Pick<ClashSummary,
+  "memeStartPrice" | "oppStartPrice" | "memeEndPrice" | "oppEndPrice"
+>): { memeGoals: number; oppGoals: number } | null {
+  try {
+    const prices = [clash.memeStartPrice, clash.oppStartPrice, clash.memeEndPrice, clash.oppEndPrice];
+    if (prices.some((price) => price === null)) return null;
+    const [ms, os, me, oe] = prices.map((price) => parseUnits(String(price), 8));
+    if (ms <= 0n || os <= 0n || me <= 0n || oe <= 0n) return null;
+    const [memeGoals, oppGoals] = scoreFromSnapshot(ms, os, me, oe);
+    return { memeGoals, oppGoals };
+  } catch {
+    return null;
+  }
 }
 
 /** "6-2" style label for a clash scoreline. */
