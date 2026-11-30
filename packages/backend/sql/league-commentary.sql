@@ -13,7 +13,7 @@ create table if not exists league_commentary_lines (
   scope text not null,
   fixture_id text not null,
   voice text not null check (voice in ('professional', 'witty', 'analytics')),
-  kind text not null check (kind in ('kickoff', 'score', 'interval', 'full_time')),
+  kind text not null check (kind in ('kickoff', 'score', 'interval', 'full_time', 'post_match')),
   line text not null check (char_length(line) <= 280),
   event_id text not null unique,
   tokens_used integer not null default 0,
@@ -41,3 +41,8 @@ create table if not exists league_commentary_observations (
   primary key (scope, fixture_id, minute)
 );
 alter table league_commentary_observations enable row level security;
+
+-- Separate full-time calls from the following three-voice analysis exchange.
+alter table league_commentary_lines drop constraint if exists league_commentary_lines_kind_check;
+alter table league_commentary_lines add constraint league_commentary_lines_kind_check
+  check (kind in ('kickoff', 'score', 'interval', 'full_time', 'post_match'));

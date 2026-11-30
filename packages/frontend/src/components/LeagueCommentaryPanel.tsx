@@ -5,11 +5,11 @@ import { ArrowDown, Radio, Sparkles } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { BACKEND_API_URL } from "../lib/contracts";
 
-interface Line { id: string; voice: "professional" | "witty" | "analytics"; kind: string; line: string; createdAt: string; minute?: number | null; event?: string | null }
+interface Line { id: string; voice: "professional" | "witty" | "analytics"; kind: string; line: string; createdAt: string; minute?: number | null; event?: string | null; sources?: { label: string; url: string; publishedAt?: string }[] }
 const booth = {
-  professional: { name: "Dee", role: "Match call", color: "text-blue-600 dark:text-blue-300" },
+  professional: { name: "Dee", role: "Lead commentator", color: "text-blue-600 dark:text-blue-300" },
   witty: { name: "Rekt", role: "Colour commentary", color: "text-amber-600 dark:text-amber-300" },
-  analytics: { name: "Ora", role: "The numbers", color: "text-violet-600 dark:text-violet-300" },
+  analytics: { name: "Ora", role: "News & numbers", color: "text-violet-600 dark:text-violet-300" },
 };
 
 export function LeagueCommentaryPanel({ league, fixtureId, selected, settled, voided }: { league: "crypto" | "stocks"; fixtureId: string; selected?: boolean; settled: boolean; voided?: boolean }) {
@@ -22,8 +22,8 @@ export function LeagueCommentaryPanel({ league, fixtureId, selected, settled, vo
       if (!res.ok) throw new Error("Commentary unavailable");
       return await res.json() as { selected: boolean; lines: Line[] };
     },
-    // Keep polling after settlement until all three final verdicts arrive.
-    refetchInterval: (q) => settled && Object.keys(booth).every((voice) => q.state.data?.lines.some((l) => l.kind === "full_time" && l.voice === voice)) ? false : 15_000,
+    // Settlement is followed by a separate three-voice analysis exchange.
+    refetchInterval: (q) => settled && Object.keys(booth).every((voice) => q.state.data?.lines.some((l) => l.kind === "post_match" && l.voice === voice)) ? false : 15_000,
   });
   if (!selected || voided || query.data?.selected === false) return null;
   return <section className="glass mb-6 rounded-3xl p-5 sm:p-6" aria-label="Match commentary">
@@ -38,8 +38,9 @@ const events: Record<string, string> = {
   kickoff: "On air", goal: "Score update", equalizer: "Equalizer", lead_change: "Lead change", comeback: "Comeback",
   score_reduction: "Score reduced", pressure: "Near a scoring band", stalemate: "Level game", pulse: "Numbers desk",
   forfeit: "Forfeit verdict", full_time: "Full-time",
+  news: "News desk", momentum: "Watching momentum", analysis: "Post-match analysis",
 };
-const majorEvents = new Set(["kickoff", "score", "goal", "equalizer", "lead_change", "comeback", "score_reduction", "forfeit", "full_time"]);
+const majorEvents = new Set(["kickoff", "score", "goal", "equalizer", "lead_change", "comeback", "score_reduction", "forfeit", "full_time", "analysis", "post_match"]);
 
 function CommentaryFeed({ lines, settled }: { lines: Line[]; settled: boolean }) {
   const feed = useRef<HTMLDivElement>(null);
@@ -84,11 +85,13 @@ function CommentaryFeed({ lines, settled }: { lines: Line[]; settled: boolean })
         const major = majorEvents.has(event);
         const name = booth[line.voice];
         return <article key={line.id} className={`rounded-xl border p-3 ${major ? event === "score_reduction" || event === "forfeit" ? "border-amber-500/25 bg-amber-500/[.05]" : "border-blue-500/20 bg-blue-500/[.04]" : "border-transparent bg-black/[.03] dark:bg-white/[.04]"}`}>
+          {line.kind === "post_match" && visible.find((entry) => entry.kind === "post_match")?.id === line.id && <h3 className="mb-3 font-display text-sm font-bold">Post-match analysis</h3>}
           <div className="flex items-center justify-between gap-3">
             <p className={`inline-flex items-center gap-2 text-xs font-bold ${name.color}`}><span aria-hidden="true" className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-current/10">{name.name[0]}</span>{name.name}</p>
             <div className="flex items-center gap-2 text-[10px] font-semibold text-zinc-500"><span>{events[event] ?? (line.kind === "score" ? "Score update" : "Live commentary")}</span><time dateTime={line.createdAt} title={new Date(line.createdAt).toUTCString()} className="shrink-0 rounded bg-black/5 px-1.5 py-0.5 tabular-nums dark:bg-white/10">{line.minute !== null && line.minute !== undefined ? `${line.minute}'` : "Archive"}</time></div>
           </div>
           <p className="mt-2 text-sm leading-6 text-zinc-700 dark:text-zinc-200">{line.line}</p>
+          {!!line.sources?.length && <ul className="mt-2 flex flex-wrap gap-3 text-[11px] text-zinc-500">{line.sources.filter((source) => source.url.startsWith("https://")).map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{source.label}</a>{source.publishedAt && <time dateTime={source.publishedAt} className="ml-1">{new Date(source.publishedAt).toLocaleString("en-GB", { timeZone: "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} UTC</time>}</li>)}</ul>}
         </article>;
       }) : <p className="p-3 text-sm text-zinc-500">Key moments will appear here as the match develops.</p>}
     </div>

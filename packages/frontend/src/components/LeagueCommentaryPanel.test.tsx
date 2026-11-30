@@ -35,3 +35,18 @@ test("voided and unselected fixtures have no commentary panel", () => {
     assert.equal(html, ""); client.clear();
   }
 });
+
+test("post-match analysis and attributed news remain visible in the archive", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  client.setQueryData(["league-commentary", "crypto", "2"], { selected: true, lines: [
+    { id: "news", voice: "analytics", kind: "interval", event: "news", minute: 20, line: "Solana developers published an update.", createdAt: "2026-11-30T12:20:00Z", sources: [{ label: "Publisher", url: "https://example.com/solana", publishedAt: "2026-11-30T12:00:00Z" }] },
+    { id: "review", voice: "professional", kind: "post_match", event: "analysis", minute: 60, line: "The confirmed margin was narrow.", createdAt: "2026-11-30T13:00:00Z" },
+  ] });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(LeagueCommentaryPanel, { league: "crypto", fixtureId: "2", selected: true, settled: true })));
+  assert.match(html, /Post-match analysis/);
+  assert.match(html, /https:\/\/example.com\/solana/);
+  assert.match(html, /Publisher/);
+  assert.match(html, /UTC/);
+  assert.match(html, /News &amp; numbers/);
+  client.clear();
+});

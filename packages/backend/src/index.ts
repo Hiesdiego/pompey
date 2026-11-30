@@ -51,6 +51,7 @@ import { SocialIndexer } from "./services/socialIndexer.js";
 import { CupLeaderboardIndexer } from "./services/cupLeaderboardIndexer.js";
 import { stockConfigured, stockConfig } from "./stockConfig.js";
 import { LeagueCommentary } from "./services/leagueCommentary.js";
+import { LeagueNews, leagueContextProvider, type PastMatch } from "./services/leagueCommentaryContext.js";
 import { publicClient } from "./lib/rpc.js";
 import { createStockPublicClient } from "./services/stockSnapshotSubmitter.js";
 import { STOCK_TEAMS } from "./services/stockTeams.js";
@@ -181,11 +182,21 @@ async function main(): Promise<void> {
     ? new StockCheckpointSubmitter(stockPriceFeed)
     : null;
   const stockReader = stockEnabled ? new StockChainReader() : null;
+  const commentaryNews = new LeagueNews();
+  const cryptoName = (id: number) => TICKR_TEAMS.find((t) => t.teamId === id)?.name ?? `Team ${id}`;
+  const stockName = (id: number) => STOCK_TEAMS.find((t) => t.teamId === id)?.name ?? `Team ${id}`;
   const cryptoCommentary = new LeagueCommentary(db, {
     scope: `${config.chainEnv}:crypto:${config.contracts.matchRegistrySeason1}:${config.seasonId}`,
     league: "crypto", seasonId: config.seasonId, oracle: config.contracts.priceOracle, client: publicClient,
     fixtures: () => lifecycle.getFixtures(), scheduled: () => lifecycle.getScheduledKickoffs(),
     symbol: (id) => TICKR_TEAMS.find((t) => t.teamId === id)?.symbol ?? `Team ${id}`,
+    name: cryptoName,
+    news: () => commentaryNews.get(),
+    context: leagueContextProvider({ league: "crypto", name: cryptoName, standings: () => reader.getLeagueTable(config.seasonId),
+      form: async (home, away, fixtureId) => {
+        const form = await reader.getRecentForm(config.seasonId, home, away, lifecycle.getFixtures().filter((f) => f.fixtureId !== fixtureId));
+        return form.ready ? form : null;
+      } }),
     price: (id) => priceFeed.getValidatedPrice(id).scaled,
   });
   const stockCommentary = stockLifecycle && stockPriceFeed && stockReader ? new LeagueCommentary(db, {
@@ -193,6 +204,24 @@ async function main(): Promise<void> {
     league: "stocks", seasonId: stockConfig.seasonId, oracle: stockConfig.contracts.priceOracle, client: createStockPublicClient(),
     fixtures: () => stockLifecycle.getFixtures(), scheduled: () => stockLifecycle.getScheduledKickoffs(),
     symbol: (id) => STOCK_TEAMS.find((t) => t.teamId === id)?.ticker ?? `Team ${id}`,
+    name: stockName,
+    news: () => commentaryNews.get(),
+    context: leagueContextProvider({ league: "stocks", name: stockName, standings: () => stockReader.getStockLeagueTable(stockConfig.seasonId),
+      form: async (home, away, fixtureId) => {
+        const recent = async (team: number): Promise<PastMatch[]> => {
+          const fixtures = stockLifecycle.getFixtures().filter((f) => f.fixtureId !== fixtureId && f.settled && !f.voided && (f.homeTeamId === team || f.awayTeamId === team))
+            .sort((a, b) => b.kickoffMs - a.kickoffMs).slice(0, 5);
+          const results = await Promise.all(fixtures.map(async (f) => {
+            const result = await stockReader.getStockFixtureResult(stockConfig.seasonId, f.fixtureId);
+            if (!result || result.voided) return null;
+            const homeSide = f.homeTeamId === team, gf = homeSide ? result.homeGoals : result.awayGoals, ga = homeSide ? result.awayGoals : result.homeGoals;
+            return { opponentTeamId: homeSide ? f.awayTeamId : f.homeTeamId, goalsFor: gf, goalsAgainst: ga, result: gf === ga ? "D" : gf > ga ? "W" : "L" } satisfies PastMatch;
+          }));
+          return results.filter((r): r is PastMatch => r !== null);
+        };
+        const [h, a] = await Promise.all([recent(home), recent(away)]);
+        return { home: h, away: a };
+      } }),
     price: (id) => stockPriceFeed.getValidatedPrice(id).scaled,
     result: async (id) => {
       const result = await stockReader.getStockFixtureResult(stockConfig.seasonId, id);

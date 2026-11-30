@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { beforeEach, afterEach } from "node:test";
+let previousHold: string | undefined;
+beforeEach(() => { previousHold = process.env.LEAGUE_COMMENTARY_GOAL_HOLD_SECONDS; process.env.LEAGUE_COMMENTARY_GOAL_HOLD_SECONDS = "0"; });
+afterEach(() => { if (previousHold === undefined) delete process.env.LEAGUE_COMMENTARY_GOAL_HOLD_SECONDS; else process.env.LEAGUE_COMMENTARY_GOAL_HOLD_SECONDS = previousHold; });
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PublicClient } from "viem";
 import { LeagueCommentary } from "./leagueCommentary.js";
@@ -71,7 +74,7 @@ test("broadcast draws survive restarts and stay separate by round and league", a
   } finally { first.stop(); }
 });
 
-async function booth() {
+async function booth(extra: Partial<ConstructorParameters<typeof LeagueCommentary>[1]> = {}) {
   const db = database();
   db.tables.set("league_commentary_rounds", [{ scope: "stocks", round: 0, slots: [{ original: "1", current: "1" }], revision: 0 }]);
   const f = fixture(1);
@@ -79,7 +82,7 @@ async function booth() {
   const create = () => new LeagueCommentary(db.client, {
     scope: "stocks", league: "stocks", seasonId: 1n, oracle: "0x0000000000000000000000000000000000000001",
     client: { readContract: async () => ({ homeStart: 1_000_000n, awayStart: 1_000_000n, homeEnd: prices.home, awayEnd: prices.away, startSubmitted: true, endSubmitted: f.settled }) } as unknown as PublicClient,
-    fixtures: () => [f], scheduled: () => new Map(), symbol: (id) => id === 0 ? "NVDA" : "AAPL", price: (id) => id === 0 ? prices.home : prices.away,
+    fixtures: () => [f], scheduled: () => new Map(), symbol: (id) => id === 0 ? "NVDA" : "AAPL", price: (id) => id === 0 ? prices.home : prices.away, ...extra,
   });
   const start = async () => {
     const service = create();
@@ -136,6 +139,41 @@ test("a quiet game records samples without false goals or repeated quiet exchang
   assert.equal((await service.getLines("1")).length, count);
   assert.equal(b.db.tables.get("league_commentary_observations")?.length, 3);
   assert.equal((await service.getLines("1")).filter((l) => l.kind === "score").length, 0);
+});
+
+test("provisional scores produce momentum talk until stable, and Dee makes the held call", async () => {
+  process.env.LEAGUE_COMMENTARY_GOAL_HOLD_SECONDS = "60";
+  let clock = Date.now();
+  const b = await booth({ now: () => clock });
+  b.prices.away = 1_000_000n;
+  const service = await b.start(); b.at(1); await service.tick();
+  b.prices.home = 1_001_000n;
+  clock += 1_000; await service.tick();
+  let lines = await service.getLines("1");
+  assert.ok(lines.some((l) => l.event === "momentum"));
+  assert.equal(lines.some((l) => l.kind === "score"), false);
+  assert.ok(lines.filter((l) => l.event === "momentum").every((l) => !/1-0|GOAL[!.]|goals? scored/i.test(l.line)));
+  clock += 30_000; await service.tick();
+  assert.equal((await service.getLines("1")).some((l) => l.kind === "score"), false);
+  clock += 30_000; await service.tick();
+  lines = (await service.getLines("1")).filter((l) => l.kind === "score");
+  assert.deepEqual(lines.map((l) => l.voice), ["professional", "witty"]);
+  assert.match(lines[0].line, /1-0/);
+});
+
+test("Ora breaks relevant news using full names, then Dee and Rekt respond with linked sources", async () => {
+  const article = { title: "SOL developers publish a new network update", url: "https://example.com/solana", source: "example.com", publishedAt: new Date().toISOString() };
+  const b = await booth({ name: (id) => id === 0 ? "Solana" : "Bitcoin", symbol: (id) => id === 0 ? "SOL" : "BTC", news: async () => [article] });
+  const service = await b.start(); b.at(1); await service.tick();
+  b.at(2); await service.tick();
+  const lines = (await service.getLines("1")).filter((l) => l.event === "news");
+  assert.deepEqual(lines.map((l) => l.voice), ["analytics", "professional", "witty"]);
+  assert.match(lines[0].line, /Solana developers/);
+  assert.match(lines[1].line, /Thanks, Ora/);
+  assert.match(lines[2].line, /Dee/);
+  assert.equal((await service.getFeed("1")).find((l) => l.event === "news")?.sources[0]?.url, article.url);
+  const restarted = await b.start(); b.at(7); await restarted.tick();
+  assert.equal((await restarted.getLines("1")).filter((l) => l.event === "news").length, 3);
 });
 
 test("rejected model claims use verified fallback text and record the rejection", async (t) => {
@@ -199,24 +237,29 @@ test("all three voices call stock scores and confirmed forfeits without duplicat
     f.kickoffMs = Date.now() - 60_000;
     await service.tick();
     let lines = await service.getLines("1");
-    assert.deepEqual(lines.map((l) => l.voice), ["professional", "witty", "analytics"]);
-    assert.ok(lines.some((l) => l.line.includes("NVDA 4-2 AAPL")));
+    assert.deepEqual(lines.map((l) => l.voice), ["professional", "witty"]);
+    assert.ok(lines.some((l) => l.line.includes("NVDA against AAPL")));
     assert.ok(lines.every((l) => l.minute === 1 && l.facts?.current.scoreA === 4));
     assert.ok((await service.getFeed("1")).every((l) => !("facts" in l)));
     await service.tick();
-    assert.equal((await service.getLines("1")).length, 3);
+    assert.equal((await service.getLines("1")).length, 2);
     home = 1_030_000n;
     await service.tick();
     lines = await service.getLines("1");
-    assert.equal(lines.length, 5);
-    assert.ok(lines.slice(-2).every((l) => l.kind === "score" && l.line.includes("5-2")));
+    assert.equal(lines.length, 4);
+    assert.ok(lines.slice(-2).every((l) => l.kind === "score"));
+    assert.ok(lines.slice(-2).some((l) => l.voice === "professional" && l.line.includes("5-2")));
     f.settled = true;
     await service.tick();
     lines = await service.getLines("1");
-    assert.equal(lines.length, 8);
-    assert.ok(lines.slice(-3).every((l) => l.kind === "full_time" && l.event === "forfeit" && l.line.includes("0-3") && l.line.includes("forfeit")));
+    assert.equal(lines.length, 6);
+    assert.ok(lines.slice(-2).every((l) => l.kind === "full_time" && l.event === "forfeit"));
+    assert.ok(lines.slice(-2).some((l) => l.line.includes("wins by forfeit")));
     await service.tick();
-    assert.equal((await service.getLines("1")).length, 8);
+    assert.equal((await service.getLines("1")).length, 9);
+    assert.ok((await service.getLines("1")).slice(-3).every((l) => l.kind === "post_match"));
+    await service.tick();
+    assert.equal((await service.getLines("1")).length, 9);
   } finally {
     service.stop();
     if (previousEnabled === undefined) delete process.env.LEAGUE_COMMENTARY_ENABLED;

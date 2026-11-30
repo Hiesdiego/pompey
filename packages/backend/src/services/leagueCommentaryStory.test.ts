@@ -33,30 +33,30 @@ test("outward scoring bands match the crypto rounding and stock band boundaries"
   for (const [bps, target] of [[0, 10], [9, 10], [10, 25], [25, 75], [599, 600], [600, 900], [900, 1200], [-24, -25]]) assert.equal(nextBand(bps, "stocks").target, target);
 });
 
-test("turns vary by moment, alternate ordinary leads, and include all voices at bookends", () => {
+test("Dee hosts, Rekt supports, and Ora supplies bulletins for their reactions", () => {
   const goal = story(sample(12, 3, 0), sample(11, 2, 0));
-  const first = speakingTurns(goal, "score", []);
-  assert.deepEqual(first, ["witty", "professional"]);
-  assert.deepEqual(speakingTurns(goal, "score", first.map((voice) => ({ voice, kind: "score", minute: 11 }))), ["professional", "analytics"]);
-  assert.deepEqual(speakingTurns(story(sample(12, 1, 0), sample(11, 2, 0)), "score", []), ["professional", "analytics"]);
-  assert.deepEqual(speakingTurns(goal, "kickoff", []), ["professional", "witty", "analytics"]);
-  assert.equal(speakingTurns(story(sample(15, 0, 0, 0, 0), null, [], "interval"), "interval", []).length, 1);
+  assert.deepEqual(speakingTurns(goal, "score", []), ["professional", "witty"]);
+  assert.deepEqual(speakingTurns(goal, "kickoff", []), ["professional", "witty"]);
+  assert.deepEqual(speakingTurns(goal, "full_time", []), ["professional", "witty"]);
+  assert.deepEqual(speakingTurns(goal, "post_match", []), ["analytics", "professional", "witty"]);
+  assert.deepEqual(speakingTurns({ ...goal, event: "news" }, "interval", []), ["analytics", "professional", "witty"]);
+  assert.deepEqual(speakingTurns(story(sample(15, 0, 0), null, [], "interval"), "interval", []), ["witty"]);
+  assert.deepEqual(speakingTurns(story(sample(10, 1, 0), null, [], "interval"), "interval", []), ["analytics", "professional", "witty"]);
 });
 
 test("fallbacks vary without inventing forfeits, winners, price moves or history", () => {
   const equalizer = story(sample(12, 2, 2), sample(11, 1, 2));
   const first = fallbackLine(equalizer, "witty", []);
   assert.notEqual(fallbackLine(equalizer, "witty", [first]), first);
-  assert.match(first, /Back level/);
+  assert.match(first, /Dee/);
+  assert.equal(first.includes("Back level"), false);
   const forfeit = story(sample(60, 0, 3, null, null), sample(59, 2, 0), [], "full_time", true);
-  for (const voice of ["professional", "witty", "analytics"] as const) {
-    assert.match(fallbackLine(forfeit, voice, []), /AAPL wins by forfeit/);
-  }
+  assert.match(fallbackLine(forfeit, "professional", []), /AAPL wins by forfeit/);
 });
 
 test("model cannot rewrite verified facts or borrow numeric and history claims", () => {
   const facts = story(sample(12, 2, 2, 25, 25), sample(11, 1, 2));
-  const valid = validateLeagueOutput(JSON.stringify({ factId: "primary", colour: "Put the confetti back in its bag." }), facts, "witty", []);
+  const valid = validateLeagueOutput(JSON.stringify({ factId: "primary", colour: "Put the confetti back in its bag." }), facts, "professional", []);
   assert.match(valid.line!, /NVDA 2-2 AAPL/);
   for (const colour of ["NVDA has led throughout.", "Apple has led all game.", "Dee: What a match!", "A two goal lead!", "Ora: It's over.", "That is 12 percent.", "A hundred reasons to celebrate.", "That was \u0662 percent.", "Buy now.", "They have always been ahead.", "The comeback is complete.", "Earnings reports caused that."]) {
     assert.equal(validateLeagueOutput(JSON.stringify({ factId: "primary", colour }), facts, "witty", []).line, null, colour);
@@ -64,5 +64,5 @@ test("model cannot rewrite verified facts or borrow numeric and history claims",
   assert.equal(validateLeagueOutput(JSON.stringify({ factId: "inventedWinner", colour: "What a scene." }), facts, "professional", []).line, null);
   assert.equal(validateLeagueOutput(JSON.stringify({ factId: "moveA", colour: "What a scene." }), facts, "professional", []).line, null);
   assert.equal(validateLeagueOutput("NVDA wins 3-0!", facts, "professional", []).line, null);
-  assert.equal(validateLeagueOutput(JSON.stringify({ factId: "primary", colour: "Put the confetti back in its bag." }), facts, "witty", [valid.line!]).line, null);
+  assert.equal(validateLeagueOutput(JSON.stringify({ factId: "primary", colour: "Put the confetti back in its bag." }), facts, "professional", [valid.line!]).line, null);
 });
