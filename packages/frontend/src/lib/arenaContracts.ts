@@ -174,7 +174,8 @@ export function settledClashScoreline(clash: Pick<ClashSummary,
   try {
     const prices = [clash.memeStartPrice, clash.oppStartPrice, clash.memeEndPrice, clash.oppEndPrice];
     if (prices.some((price) => price === null)) return null;
-    const [ms, os, me, oe] = prices.map((price) => parseUnits(String(price), 8));
+    const [ms, os, me, oe] = prices.map((price) =>
+      parseUnits(typeof price === "number" ? price.toFixed(8) : String(price), 8));
     if (ms <= 0n || os <= 0n || me <= 0n || oe <= 0n) return null;
     const [memeGoals, oppGoals] = scoreFromSnapshot(ms, os, me, oe);
     return { memeGoals, oppGoals };

@@ -18,9 +18,10 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { isAddress } from "viem";
+import { formatUnits, isAddress } from "viem";
 import { qks } from "./keys";
-import { ARENA_CLASH_FACTORY_ADDRESS, arenaApi } from "../arenaContracts";
+import { ARENA_CLASH_FACTORY_ADDRESS, MEME_CLASH_FACTORY_ABI, arenaApi, settledClashScoreline } from "../arenaContracts";
+import { getPublicClient } from "../../hooks/usePublicClient";
 
 export function useArenaClashes() {
   return useQuery({
@@ -42,7 +43,30 @@ export function useArenaClashes() {
 export function useArenaClash(id: string | number | bigint | null, address?: string | null) {
   return useQuery({
     queryKey: qks.arenaClash(id ?? ""),
-    queryFn: async () => arenaApi.clash(id as string | number | bigint, address ?? null),
+    queryFn: async () => {
+      const result = await arenaApi.clash(id as string | number | bigint, address ?? null);
+      if (result.clash.status !== "settled" || settledClashScoreline(result.clash) || !ARENA_CLASH_FACTORY_ADDRESS) return result;
+      // Older API payloads can omit settlement prices. Read the recorded
+      // contract inputs so the final score never depends on live prices.
+      try {
+        const settlement = await getPublicClient().readContract({
+          address: ARENA_CLASH_FACTORY_ADDRESS,
+          abi: MEME_CLASH_FACTORY_ABI,
+          functionName: "clashSettlement",
+          args: [BigInt(id!)],
+        });
+        const [, , state, , , memeStart, memeEnd, oppStart, oppEnd] = settlement;
+        if (Number(state) === 1 && [memeStart, memeEnd, oppStart, oppEnd].every((price) => price > 0n)) {
+          return { ...result, clash: { ...result.clash,
+            memeStartPrice: formatUnits(memeStart, 8), memeEndPrice: formatUnits(memeEnd, 8),
+            oppStartPrice: formatUnits(oppStart, 8), oppEndPrice: formatUnits(oppEnd, 8),
+          } };
+        }
+      } catch {
+        // Keep the API detail available when the RPC is temporarily unavailable.
+      }
+      return result;
+    },
     enabled: Boolean(ARENA_CLASH_FACTORY_ADDRESS) && id !== null && id !== "",
     staleTime: 10_000,
     refetchInterval: 15_000,

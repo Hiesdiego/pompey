@@ -1,5 +1,6 @@
 "use client";
 
+import { stockScoreFromSnapshot } from "@tickr/shared/matchScore";
 import { LeagueCommentaryPanel } from "../../../../components/LeagueCommentaryPanel";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -403,6 +404,9 @@ export default function StockMatchPage() {
       return forfeitScoreline(
         fixture.forfeitingTeamId === fixture.home.teamId ? "home" : "away"
       );
+    }
+    if (snapshot?.endSubmitted && snapshot.homeStart > 0n && snapshot.awayStart > 0n) {
+      return stockScoreFromSnapshot(snapshot.homeStart, snapshot.awayStart, snapshot.homeEnd, snapshot.awayEnd);
     }
     return null;
   })();

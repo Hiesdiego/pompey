@@ -1,6 +1,7 @@
 
 "use client";
 
+import { scoreFromSnapshot } from "@tickr/shared/matchScore";
 import { LeagueCommentaryPanel } from "../../../components/LeagueCommentaryPanel";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -294,6 +295,8 @@ export default function MatchPage() {
 
   const score = status === "settled" && settledScoreline
     ? [settledScoreline.homeGoals, settledScoreline.awayGoals] as [number, number]
+    : status === "settled" && snapshot?.endSubmitted && snapshot.homeStart > 0n && snapshot.awayStart > 0n
+      ? scoreFromSnapshot(snapshot.homeStart, snapshot.awayStart, snapshot.homeEnd, snapshot.awayEnd)
     : status === "live" && homeMove !== null && awayMove !== null
       ? normalizeScoreline(roundPctLikeOracle(homeMove), roundPctLikeOracle(awayMove))
       : null;

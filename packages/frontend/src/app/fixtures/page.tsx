@@ -1,6 +1,6 @@
 "use client";
 
-import { scoreFromSnapshot } from "@tickr/shared/matchScore";
+import { scoreFromSnapshot, stockScoreFromSnapshot } from "@tickr/shared/matchScore";
 
 import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -136,15 +136,21 @@ export default function FixturesPage() {
     return () => { alive = false; };
   }, [scoreIds]);
 
-  // Settled stock cards use recorded API goals; snapshots are only for live projections.
+  // Fetch final snapshots too when the API has not returned recorded goals.
   const stockScoreIds = useMemo(() => (stockFixtures ?? [])
-    .filter((f) => stockFixtureStatus(f, fixtureUpdates[f.fixtureId]) === "live")
-    .map((f) => f.fixtureId).join(","), [stockFixtures, fixtureUpdates]);
+    .filter((f) => {
+      const status = stockFixtureStatus(f, fixtureUpdates[f.fixtureId]);
+      return status === "live" || (status === "settled" && (f.homeGoals == null || f.awayGoals == null));
+    })
+    // Include status so live -> settled refreshes the final snapshot even
+    // when the same fixture remains in the set of score-bearing cards.
+    .map((f) => `${f.fixtureId}:${stockFixtureStatus(f, fixtureUpdates[f.fixtureId])}`).join(","), [stockFixtures, fixtureUpdates]);
   const [stockSnapshots, setStockSnapshots] = useState<Record<string, FixtureSnapshot>>({});
   useEffect(() => {
     if (!stockScoreIds || !STOCK_CONTRACTS.priceOracle) return;
     let alive = true;
-    Promise.all(stockScoreIds.split(",").map(async (id) => {
+    Promise.all(stockScoreIds.split(",").map(async (key) => {
+      const [id] = key.split(":");
       try { const result = await getPublicClient().readContract({ address: STOCK_CONTRACTS.priceOracle as `0x${string}`, abi: STOCK_PRICE_ORACLE_ABI, functionName: "getSnapshot", args: [STOCK_SEASON_ID, BigInt(id)] }); return [id, result as unknown as FixtureSnapshot] as const; }
       catch { return [id, null] as const; }
     })).then((results) => { if (alive) setStockSnapshots((old) => ({ ...old, ...Object.fromEntries(results.filter((r): r is readonly [string, FixtureSnapshot] => r[1] !== null)) })); });
@@ -171,14 +177,11 @@ export default function FixturesPage() {
   const stockScoreFor = (fixture: StockApiFixture): [number, number] | null => {
     if (!fixture.home || !fixture.away) return null;
     const status = stockFixtureStatus(fixture, fixtureUpdates[fixture.fixtureId]);
-    // Settled cards show only recorded API goals.
-    if (status === "settled" || status === "forfeit") {
-      return null;
-    } else if (status !== "live") {
-      return null;
-    }
+    if (status !== "live" && status !== "settled") return null;
     const snapshot = stockSnapshots[fixture.fixtureId];
     if (!snapshot?.startSubmitted) return null;
+    if (status === "settled") return snapshot.endSubmitted && snapshot.homeStart > 0n && snapshot.awayStart > 0n
+      ? stockScoreFromSnapshot(snapshot.homeStart, snapshot.awayStart, snapshot.homeEnd, snapshot.awayEnd) : null;
     const pct = (start: bigint, current: number | null) => {
       if (current === null || start <= 0n) return null;
       const startPrice = Number(start) / 10 ** STOCK_PRICE_DECIMALS;

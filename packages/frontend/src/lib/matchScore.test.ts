@@ -3,7 +3,7 @@ import test from "node:test";
 import { roundPctLikeOracle, normalizeScoreline } from "./format";
 import { roundPctLikeOracleArena, settledClashScoreline } from "./arenaContracts";
 import { roundPctLikeOracleStock } from "./stockFormat";
-import { scoreFromSnapshot } from "@tickr/shared/matchScore";
+import { scoreFromSnapshot, stockScoreFromSnapshot } from "@tickr/shared/matchScore";
 
 test("crypto and meme projections truncate bps before half-goal rounding", () => {
   for (const round of [roundPctLikeOracle, roundPctLikeOracleArena]) {
@@ -20,6 +20,17 @@ test("settled meme goals use exact recorded prices", () => {
   assert.deepEqual(settledClashScoreline({ memeStartPrice: "100", oppStartPrice: "100", memeEndPrice: "100.2488", oppEndPrice: "100.138" }), { memeGoals: 0, oppGoals: 0 });
   assert.deepEqual(settledClashScoreline({ memeStartPrice: "0.000001", oppStartPrice: "100", memeEndPrice: "0.00000101", oppEndPrice: "100" }), { memeGoals: 2, oppGoals: 0 });
   assert.equal(settledClashScoreline({ memeStartPrice: null, oppStartPrice: "100", memeEndPrice: "101", oppEndPrice: "100" }), null);
+});
+
+test("settled meme goals accept small numeric prices serialized in scientific notation", () => {
+  assert.deepEqual(settledClashScoreline({ memeStartPrice: 1e-7, oppStartPrice: 100, memeEndPrice: 1.1e-7, oppEndPrice: 100 }), { memeGoals: 20, oppGoals: 0 });
+});
+
+test("final snapshot scores preserve draws, losses and stock band edges", () => {
+  assert.deepEqual(scoreFromSnapshot(100_000n, 100_000n, 100_000n, 100_000n), [0, 0]);
+  assert.deepEqual(stockScoreFromSnapshot(100_000n, 100_000n, 101_680n, 100_500n), [4, 2]);
+  assert.deepEqual(stockScoreFromSnapshot(100_000n, 100_000n, 99_430n, 100_000n), [0, 2]);
+  assert.deepEqual(stockScoreFromSnapshot(100_000n, 100_000n, 100_100n, 100_000n), [1, 0]);
 });
 
 test("stock projections preserve their own bands at either side of an edge", () => {
