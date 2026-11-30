@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { SettlementTransparency } from "../../../../components/SettlementTransparency";
+import { ExceptionalOutcomeRules } from "../../../../components/ExceptionalOutcomeRules";
+import { ACTIVE_CHAIN } from "../../../../lib/contracts";
+import { ARENA_CLASH_FACTORY_ADDRESS } from "../../../../lib/arenaContracts";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { ArrowLeft, ExternalLink, Loader2, Trophy, Zap } from "lucide-react";
@@ -260,6 +264,10 @@ export default function ArenaClashPage() {
         <div className="relative mt-6 flex items-center justify-between border-t border-black/[.08] pt-4 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:border-white/10 dark:text-white/40"><span>Real price performance</span><span>{(status === "inplay" || status === "settled") && heroMoveMeme !== null && heroMoveOpp !== null ? `${formatSignedPct(heroMoveMeme)} · ${formatSignedPct(heroMoveOpp)}` : "TICKR Meme Arena"}</span></div>
       </div>
 
+      <SettlementTransparency league="memes" fixtureId={String(clash.id)} status={status} endMs={windowEndMs} now={now} chainName={ACTIVE_CHAIN.name} startSubmitted={clash.memeStartPrice !== null && clash.oppStartPrice !== null} endSubmitted={clash.memeEndPrice !== null && clash.oppEndPrice !== null} nobodyBackedWinner={clash.status === "settled" && clash.winner !== null && clash.outcomeTotals[clash.winner] === "0"} evidenceUrl={ARENA_CLASH_FACTORY_ADDRESS ? `${ACTIVE_CHAIN.blockExplorers.default.url}/address/${ARENA_CLASH_FACTORY_ADDRESS}` : undefined} />
+      {(status === "settled" || status === "voided") && <ArenaOracleAuditCard clash={clash} scoreline={auditScoreline} />}
+      <ExceptionalOutcomeRules league="memes" />
+
       {status === "upcoming" && (
         <ArenaPreMatchBriefing clash={clash} memeRegistry={memeRegistry} memeRanking={memeRanking} oppRanking={oppRanking} />
       )}
@@ -287,9 +295,7 @@ export default function ArenaClashPage() {
 
       {status === "inplay" && <div className="mb-6"><ArenaLiveClashPanel clash={clash} projectedScore={liveScore} windowEndMs={windowEndMs} /></div>}
       {(status === "settled" || status === "voided") && <div className="mb-6"><ArenaPostClashPanel clash={clash} userPosition={userPosition} playerAddress={playerAddress} onClaimed={handleStaked} /></div>}
-      {(status === "settled" || status === "voided") && <ArenaOracleAuditCard clash={clash} scoreline={auditScoreline} />}
       {(status === "settled" || status === "voided") && <div className="mb-6"><ArenaPoolOddsChart clash={clash} history={poolHistory} /></div>}
-      {status === "awaiting" && <div className="glass mb-6 rounded-3xl border-amber-500/25! p-5 text-center"><p className="font-display text-lg font-bold">The clash window has ended</p><p className="mt-1 text-sm text-zinc-500">Final snapshot prices are being confirmed on-chain.</p></div>}
 
       {(status === "inplay" || status === "awaiting") && <div className="mb-6">
         <ArenaPoolOddsChart clash={clash} history={poolHistory} />

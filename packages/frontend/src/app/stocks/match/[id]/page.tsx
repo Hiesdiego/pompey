@@ -4,6 +4,9 @@ import { stockScoreFromSnapshot } from "@tickr/shared/matchScore";
 import { LeagueCommentaryPanel } from "../../../../components/LeagueCommentaryPanel";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { SettlementTransparency } from "../../../../components/SettlementTransparency";
+import { ExceptionalOutcomeRules } from "../../../../components/ExceptionalOutcomeRules";
+import { STOCK_ACTIVE_CHAIN } from "../../../../lib/stockContracts";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Loader2 } from "lucide-react";
@@ -450,6 +453,26 @@ export default function StockMatchPage() {
         <div className="relative mt-6 flex items-center justify-between border-t border-black/[.08] pt-4 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:border-white/10 dark:text-white/40"><span>Real price performance</span><span>{status === "live" && homeMove !== null && awayMove !== null ? `${formatSignedPctStock(homeMove)} · ${formatSignedPctStock(awayMove)}` : "TICKR Stock League"}</span></div>
       </div>
 
+      <SettlementTransparency
+        league="stocks"
+        fixtureId={fixture.fixtureId}
+        seasonId={fixture.seasonId}
+        status={status}
+        endMs={effectiveMatchEndMs}
+        now={now}
+        chainName={STOCK_ACTIVE_CHAIN.name}
+        startSubmitted={snapshot ? true : undefined}
+        endSubmitted={snapshot?.endSubmitted}
+        poolSettled={pool?.settled}
+        forfeit={fixture.forfeit}
+        forfeitingTeam={fixture.forfeitingTeamId === fixture.home.teamId ? fixture.home.name : fixture.forfeitingTeamId === fixture.away.teamId ? fixture.away.name : undefined}
+        nobodyBackedWinner={pool?.settled === true && !pool.voided && pool.winningOutcome !== null && [pool.totalHome, pool.totalDraw, pool.totalAway][pool.winningOutcome] === "0"}
+        evidenceUrl={STOCK_CONTRACTS.priceOracle ? `${STOCK_ACTIVE_CHAIN.blockExplorers.default.url}/address/${STOCK_CONTRACTS.priceOracle}` : undefined}
+        settlementUrl={STOCK_CONTRACTS.predictionPool ? `${STOCK_ACTIVE_CHAIN.blockExplorers.default.url}/address/${STOCK_CONTRACTS.predictionPool}` : undefined}
+      />
+      {(status === "settled" || status === "forfeit") && <StockOracleAuditCard fixture={fixture} snapshot={snapshot} scoreline={auditScoreline} />}
+      <ExceptionalOutcomeRules league="stocks" />
+
       {(status === "upcoming" || status === "scheduled" || status === "tba") && (
         <StockPreMatchBriefing fixture={fixture} pool={pool} />
       )}
@@ -484,9 +507,7 @@ export default function StockMatchPage() {
       <LeagueCommentaryPanel league="stocks" fixtureId={fixture.fixtureId} selected={fixture.commentarySelected} settled={fixture.settled} voided={fixture.voided} />
       {status === "live" && <div className="mb-6"><StockLiveMatchPanel fixture={fixture} snapshot={snapshot ? { homeStart: snapshot.homeStart, awayStart: snapshot.awayStart } : null} livePrices={livePrices} pricesFresh={pricesFresh} projectedScore={score} windowEndMs={windowEndMs} volatile={volatile} /></div>}
       {(status === "settled" || status === "forfeit" || status === "voided") && <div className="mb-6"><StockPostMatchPanel fixture={fixture} pool={pool} snapshot={snapshot} playerAddress={playerAddress} onClaimed={handleStaked} /></div>}
-      {(status === "settled" || status === "forfeit") && <StockOracleAuditCard fixture={fixture} snapshot={snapshot} scoreline={auditScoreline} />}
       {(status === "settled" || status === "forfeit") && <div className="mb-6"><PoolOddsChart pool={pool} history={poolHistory} /></div>}
-      {status === "awaiting" && <div className="glass mb-6 rounded-3xl border-amber-500/25! p-5 text-center"><p className="font-display text-lg font-bold">The match window has ended</p><p className="mt-1 text-sm text-zinc-500">Final oracle prices are being confirmed on-chain.</p></div>}
 
       {(status === "live" || status === "awaiting") && <div className="mb-6">
         {status === "live" && bettingOpen && effectiveBettingCloseMs !== null && effectiveBettingCloseMs > now ? <div className="mb-3 flex items-center justify-between rounded-2xl border border-red-500/20 bg-red-500/[.06] px-4 py-3"><p className="text-xs font-extrabold uppercase tracking-wider text-red-600 dark:text-red-400">In-play betting open</p><p className="text-right text-[10px] text-zinc-500">Closes in <Countdown target={effectiveBettingCloseMs} /></p></div> : status === "live" && bettingOpen ? <p className="mb-3 text-center text-xs text-amber-600">In-play betting closes five minutes before full time.</p> : null}

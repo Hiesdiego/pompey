@@ -23,6 +23,7 @@ import { cn } from "../lib/cn";
 import { getPublicClient } from "../hooks/usePublicClient";
 import { useContractWrite } from "../hooks/useContractWrite";
 import { StakeDialog } from "./StakeDialog";
+import { ExceptionalOutcomeRules } from "./ExceptionalOutcomeRules";
 import { CONFIRM_THRESHOLD_WEI, LargeStakeConfirm } from "./LargeStakeConfirm";
 
 const OUTCOME_ACTIVE = [
@@ -356,6 +357,7 @@ export function StakePanel({
         </p>
       )}
 
+      <div className="mt-4"><ExceptionalOutcomeRules league="crypto" /></div>
       <button
         onClick={handleStake}
         disabled={busy || !minOk || !balanceOk}

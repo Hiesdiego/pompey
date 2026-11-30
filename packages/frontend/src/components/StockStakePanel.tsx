@@ -24,6 +24,7 @@ import { cn } from "../lib/cn";
 import { getPublicClient } from "../hooks/usePublicClient";
 import { useContractWrite } from "../hooks/useContractWrite";
 import { StakeDialog } from "./StakeDialog";
+import { ExceptionalOutcomeRules } from "./ExceptionalOutcomeRules";
 import { CONFIRM_THRESHOLD_WEI, LargeStakeConfirm } from "./LargeStakeConfirm";
 
 /**
@@ -377,6 +378,7 @@ export function StockStakePanel({
         </p>
       )}
 
+      <div className="mt-4"><ExceptionalOutcomeRules league="stocks" /></div>
       <button
         onClick={handleStake}
         disabled={busy || !minOk || !balanceOk}

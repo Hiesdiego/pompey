@@ -15,6 +15,7 @@ import { MemeClashCard } from "../../components/MemeClashCard";
 import { useArenaClashes } from "../../lib/query/useArena";
 import type { ClashSummary } from "../../lib/arenaContracts";
 import { StockScoringExplainer } from "../../components/StockScoringExplainer";
+import { ExceptionalOutcomeRules } from "../../components/ExceptionalOutcomeRules";
 import { SectionTitle, ErrorState, EmptyState, SkeletonCards } from "../../components/States";
 import { cn } from "../../lib/cn";
 import { CONTRACTS, PRICE_ORACLE_ABI, PRICE_DECIMALS, SEASON_ID } from "../../lib/contracts";
@@ -211,6 +212,7 @@ export default function FixturesPage() {
       {(["all", "crypto", "stocks", "memes"] as LeagueFilter[]).map((value) => <button key={value} role="tab" aria-selected={filter === value} onClick={() => setFilter(value)} className={cn("rounded-xl px-4 py-1.5 text-sm font-semibold", filter === value ? "bg-gradient-to-b from-[#2E7CF6] to-[#1D4ED8] text-white" : "glass text-zinc-500 dark:text-zinc-400")}>{value === "all" ? "All" : value === "crypto" ? "Crypto" : value === "stocks" ? "Stocks" : "Memes"}</button>)}
     </div>
     <p className="mb-6 flex items-center gap-2 text-sm text-zinc-500 dark:text-zinc-400"><CalendarDays className="h-4 w-4 text-[#2E7CF6]" />{filter === "all" ? "Crypto, stock and meme fixtures and results for the selected UTC date" : filter === "crypto" ? "Crypto season fixtures, sorted by matchday" : filter === "memes" ? "Meme clashes from the Stock Meme Arena, newest first by window start date, all times UTC" : `Stock Season 1 · ${STOCK_TOTAL_ROUNDS} rounds · all times UTC`}</p>
+    <ExceptionalOutcomeRules league={filter} />
     {filter === "all" && <div className="glass mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3">
       <button aria-label="Previous date" className="rounded-xl p-2 hover:bg-black/5 dark:hover:bg-white/5" onClick={() => setTimelineDay(new Date(Date.parse(`${timelineDay}T00:00:00Z`) - 86400000).toISOString().slice(0, 10))}><ChevronLeft className="h-4 w-4" /></button>
       <label className="flex items-center gap-2 text-sm font-semibold">Date (UTC)<input aria-label="Fixture date (UTC)" type="date" value={timelineDay} onChange={(event) => { if (event.target.value) setTimelineDay(event.target.value); }} className="rounded-lg border border-black/10 bg-transparent p-2 dark:border-white/10" /></label>

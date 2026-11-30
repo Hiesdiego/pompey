@@ -5,6 +5,9 @@ import { scoreFromSnapshot } from "@tickr/shared/matchScore";
 import { LeagueCommentaryPanel } from "../../../components/LeagueCommentaryPanel";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { SettlementTransparency } from "../../../components/SettlementTransparency";
+import { ExceptionalOutcomeRules } from "../../../components/ExceptionalOutcomeRules";
+import { ACTIVE_CHAIN } from "../../../lib/contracts";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Loader2 } from "lucide-react";
@@ -332,6 +335,24 @@ export default function MatchPage() {
         <div className="relative mt-6 flex items-center justify-between border-t border-black/[.08] pt-4 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:border-white/10 dark:text-white/40"><span>Real price performance</span><span>{status === "live" && homeMove !== null && awayMove !== null ? `${formatSignedPct(homeMove)} · ${formatSignedPct(awayMove)}` : "TICKR League"}</span></div>
       </div>
 
+      <SettlementTransparency
+        league="crypto"
+        fixtureId={fixture.fixtureId}
+        seasonId={fixture.seasonId}
+        status={status}
+        endMs={effectiveMatchEndMs}
+        now={now}
+        chainName={ACTIVE_CHAIN.name}
+        startSubmitted={snapshot ? true : undefined}
+        endSubmitted={snapshot?.endSubmitted}
+        poolSettled={pool?.settled}
+        nobodyBackedWinner={pool?.settled === true && !pool.voided && pool.winningOutcome !== null && [pool.totalHome, pool.totalDraw, pool.totalAway][pool.winningOutcome] === "0"}
+        evidenceUrl={CONTRACTS.priceOracle ? `${ACTIVE_CHAIN.blockExplorers.default.url}/address/${CONTRACTS.priceOracle}` : undefined}
+        settlementUrl={CONTRACTS.predictionPool ? `${ACTIVE_CHAIN.blockExplorers.default.url}/address/${CONTRACTS.predictionPool}` : undefined}
+      />
+      {status === "settled" && <OracleAuditCard fixture={fixture} snapshot={snapshot} scoreline={settledScoreline} />}
+      <ExceptionalOutcomeRules league="crypto" />
+
       {(status === "upcoming" || status === "scheduled" || status === "tba") && (
         <PreMatchBriefing key={fixture.fixtureId} fixture={fixture} pool={pool} />
       )}
@@ -366,9 +387,7 @@ export default function MatchPage() {
       <LeagueCommentaryPanel league="crypto" fixtureId={fixture.fixtureId} selected={fixture.commentarySelected} settled={fixture.settled} voided={fixture.voided} />
       {status === "live" && <div className="mb-6"><LiveMatchPanel key={fixture.fixtureId} fixture={fixture} snapshot={snapshot ? { homeStart: snapshot.homeStart, awayStart: snapshot.awayStart } : null} prices={prices} pricesFresh={pricesFresh} projectedScore={score} windowEndMs={windowEndMs} /></div>}
       {(status === "settled" || status === "voided") && <div className="mb-6"><PostMatchPanel fixture={fixture} pool={pool} snapshot={snapshot} playerAddress={playerAddress} onClaimed={handleStaked} /></div>}
-      {status === "settled" && <OracleAuditCard fixture={fixture} snapshot={snapshot} scoreline={settledScoreline} />}
       {status === "settled" && <div className="mb-6"><PoolOddsChart pool={pool} history={poolHistory} /></div>}
-      {status === "awaiting" && <div className="glass mb-6 rounded-3xl border-amber-500/25! p-5 text-center"><p className="font-display text-lg font-bold">The match window has ended</p><p className="mt-1 text-sm text-zinc-500">Final oracle prices are being confirmed on-chain.</p></div>}
 
       {(status === "live" || status === "awaiting") && <div className="mb-6">
         {status === "live" && bettingOpen && effectiveBettingCloseMs !== null && effectiveBettingCloseMs > now ? <div className="mb-3 flex items-center justify-between rounded-2xl border border-red-500/20 bg-red-500/[.06] px-4 py-3"><p className="text-xs font-extrabold uppercase tracking-wider text-red-600 dark:text-red-400">In-play betting open</p><p className="text-right text-[10px] text-zinc-500">Closes in <Countdown target={effectiveBettingCloseMs} /></p></div> : status === "live" && bettingOpen ? <p className="mb-3 text-center text-xs text-amber-600">In-play betting closes five minutes before full time.</p> : null}
