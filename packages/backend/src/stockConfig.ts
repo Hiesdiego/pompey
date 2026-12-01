@@ -359,9 +359,9 @@ export const stockConfig = {
   },
 
   leaderboard: {
-    /** First block scanned for OutcomeRecorded / pool events. Base
-     *  Sepolia's public RPC caps eth_getLogs at 1,000 blocks per call, so
-     *  scans page in 900-block chunks with a watermark. Set to the stock
+    /** First block scanned for stock result / forfeit events. Base
+     *  Sepolia's public RPC caps eth_getLogs at 200 blocks per call, so
+     *  scans use bounded 200-block chunks with a watermark. Set to the stock
      *  deployment block once deployed; 0 = genesis (correct, slower). */
     scanStartBlock: BigInt(optional("STOCK_LEADERBOARD_SCAN_START_BLOCK", "0")),
   },

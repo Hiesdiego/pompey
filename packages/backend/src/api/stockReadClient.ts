@@ -4,7 +4,7 @@
  *
  * Intended destination: packages/backend/src/api/stockReadClient.ts.
  * Mirrors the crypto ChainReader (multicall team records, ResultRecorded
- * scan for GF/GA, 900-block getLogs chunks with watermarks, dirty-only
+ * scan for GF/GA, 200-block getLogs chunks with watermarks, dirty-only
  * re-reads) with stock differences:
  *
  *   - Stock contracts, stock season id, STOCK_TEAMS (12 teams).
@@ -43,6 +43,7 @@ import { stockConfig } from "../stockConfig.js";
 import { logger } from "../lib/logger.js";
 import { STOCK_TEAMS } from "../services/stockTeams.js";
 import { createStockPublicClient } from "../services/stockSnapshotSubmitter.js";
+import { StockFixtureResultReader } from "../services/stockFixtureResultReader.js";
 
 const STOCK_RESULT_ENGINE_ABI = [
   {
@@ -157,11 +158,13 @@ export interface StockFixtureResult {
   voided: boolean;
 }
 
-/** eth_getLogs block-range cap on Base Sepolia public RPC is 1,000, stay under it. */
-const LOG_SCAN_CHUNK_BLOCKS = 900n;
+/** The public Base Sepolia endpoint limits eth_getLogs to 200 blocks. */
+const LOG_SCAN_CHUNK_BLOCKS = 200n;
+const LOG_SCAN_CHUNKS_PER_PASS = 20;
 
 export class StockChainReader {
   private readonly publicClient: PublicClient;
+  private readonly fixtureResults: StockFixtureResultReader;
   /** Goals for/against per teamId, built incrementally from ResultRecorded events. */
   private readonly goalsByTeam = new Map<number, { gf: number; ga: number }>();
   /** fixtureId -> forfeiting teamId, from ForfeitRecorded events. */
@@ -178,6 +181,7 @@ export class StockChainReader {
 
   constructor(publicClient?: PublicClient) {
     this.publicClient = publicClient ?? createStockPublicClient();
+    this.fixtureResults = new StockFixtureResultReader(this.publicClient, stockConfig.contracts);
   }
 
   get client(): PublicClient {
@@ -278,71 +282,11 @@ export class StockChainReader {
    * need table-level counts should aggregate this over settled fixtures.
    */
   async getStockFixtureResult(seasonId: bigint, fixtureId: bigint): Promise<StockFixtureResult | null> {
-    await this.scanNewResultEvents(seasonId);
-    await this.scanNewForfeitEvents(seasonId);
-    // The scans above are watermarked, so re-scanning per call is cheap.
-    const cached = this.resultByFixture.get(fixtureId.toString());
-    const forfeitingTeamId = this.forfeitsByFixture.get(fixtureId.toString());
-    if (!cached && forfeitingTeamId === undefined && !this.voidedFixtures.has(fixtureId.toString())) {
-      // The in-memory voided set is only filled by this process's own
-      // lifecycle (markVoided), so a restart loses every void submitted
-      // before it (Season 1 fixture 5, voided on Thanksgiving 2026, read
-      // as unvoided after the next deploy). The chain source of truth is
-      // the pool: a voided fixture's pool reads voided with no
-      // ResultRecorded behind it. Ask the chain once here and remember
-      // a positive for the process lifetime; a void is final, so the
-      // cached positive can never go stale.
-      try {
-        const pool = (await this.publicClient.readContract({
-          address: stockConfig.contracts.predictionPool,
-          abi: STOCK_PREDICTION_POOL_ABI,
-          functionName: "getPool",
-          args: [seasonId, fixtureId],
-        })) as { voided: boolean };
-        if (pool.voided) this.voidedFixtures.add(fixtureId.toString());
-      } catch {
-        // A failed read reports "unknown" (null below), never a false void.
-      }
-      if (!this.voidedFixtures.has(fixtureId.toString())) {
-        return null;
-      }
-    }
-    if (cached) {
-      return {
-        fixtureId: fixtureId.toString(),
-        homeTeamId: cached.homeTeamId,
-        awayTeamId: cached.awayTeamId,
-        outcome: cached.outcome,
-        homeGoals: cached.homeGoals,
-        awayGoals: cached.awayGoals,
-        forfeit: forfeitingTeamId !== undefined ? { forfeitingTeamId } : null,
-        voided: this.voidedFixtures.has(fixtureId.toString()),
-      };
-    }
-    // Forfeit recorded but no ResultRecorded yet (engine emits the
-    // forfeit first): report the forfeit with the locked 0-3 scoreline.
-    if (forfeitingTeamId !== undefined) {
-      return {
-        fixtureId: fixtureId.toString(),
-        homeTeamId: -1,
-        awayTeamId: -1,
-        outcome: -1,
-        homeGoals: 0,
-        awayGoals: 0,
-        forfeit: { forfeitingTeamId },
-        voided: false,
-      };
-    }
-    return {
-      fixtureId: fixtureId.toString(),
-      homeTeamId: -1,
-      awayTeamId: -1,
-      outcome: -1,
-      homeGoals: 0,
-      awayGoals: 0,
-      forfeit: null,
-      voided: true,
-    };
+    // A completed match must not wait for an unrelated season-wide getLogs scan.
+    const result = await this.fixtureResults.get(seasonId, fixtureId);
+    if (result?.forfeit) this.forfeitsByFixture.set(String(fixtureId), result.forfeit.forfeitingTeamId);
+    if (result?.voided) this.voidedFixtures.add(String(fixtureId));
+    return result;
   }
 
   async getStockPool(seasonId: bigint, fixtureId: bigint): Promise<StockPoolView> {
@@ -420,7 +364,7 @@ export class StockChainReader {
     let from =
       this.resultsScannedTo !== null ? this.resultsScannedTo + 1n : stockConfig.leaderboard.scanStartBlock;
     if (from > latest) return;
-    while (from <= latest) {
+    for (let pass = 0; from <= latest && pass < LOG_SCAN_CHUNKS_PER_PASS; pass++) {
       const chunkEnd = from + LOG_SCAN_CHUNK_BLOCKS - 1n;
       const to = chunkEnd > latest ? latest : chunkEnd;
       const logs = await this.publicClient.getLogs({
@@ -472,9 +416,9 @@ export class StockChainReader {
           this.goalsByTeam.set(a.awayTeamId, away);
         }
       }
+      this.resultsScannedTo = to;
       from = to + 1n;
     }
-    this.resultsScannedTo = latest;
   }
 
   private async scanNewForfeitEvents(seasonId: bigint): Promise<void> {
@@ -482,7 +426,7 @@ export class StockChainReader {
     let from =
       this.forfeitsScannedTo !== null ? this.forfeitsScannedTo + 1n : stockConfig.leaderboard.scanStartBlock;
     if (from > latest) return;
-    while (from <= latest) {
+    for (let pass = 0; from <= latest && pass < LOG_SCAN_CHUNKS_PER_PASS; pass++) {
       const chunkEnd = from + LOG_SCAN_CHUNK_BLOCKS - 1n;
       const to = chunkEnd > latest ? latest : chunkEnd;
       const logs = await this.publicClient.getLogs({
@@ -496,8 +440,8 @@ export class StockChainReader {
         const a = l.args as unknown as { fixtureId: bigint; forfeitingTeamId: number };
         this.forfeitsByFixture.set(a.fixtureId.toString(), Number(a.forfeitingTeamId));
       }
+      this.forfeitsScannedTo = to;
       from = to + 1n;
     }
-    this.forfeitsScannedTo = latest;
   }
 }

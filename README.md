@@ -106,6 +106,8 @@ Direct team headlines take priority over relevant market-wide reports about rate
 
 Full-time is followed by a match verdict and a separate league discussion: Ora reviews the evidence, Rekt gives his final take, and Dee signs off last. Eight closing turns have reserved capacity and remain available after a live-feed cap is reached or reduced. Interrupted exchanges resume after restart. The feed polls until the actual sign-off, shows conversational replies, and offers All commentary, Key moments and Post-match filters. It follows new entries while the reader stays at the bottom; scrolling back pauses that behavior, and Jump to latest resumes it. Older entries remain readable. Deployments without observations and line metadata must **re-run league-commentary.sql before restarting**. The new rundown uses the existing facts JSON, so deployments that already applied that schema need no additional columns.
 
+Stock final-score reads query each settled fixture's own result events, independently of historical league indexing. They preserve the recorded goals across scoring upgrades, verify the pool outcome and settlement transaction's forfeit flag, and resume bounded lookups after RPC failures. The historical index also saves each completed chunk. Set `STOCK_LEADERBOARD_SCAN_START_BLOCK` to your StockResultEngine creation block to avoid scanning genesis; the checked-in Base Sepolia proxy starts at block `60531553`. There is no separate post-match enable flag: disabled models or exhausted token budgets still produce fallback closing commentary.
+
 ## 🏟 Markets beyond fixtures
 
 Anyone can create a prediction market from five on-chain templates:
