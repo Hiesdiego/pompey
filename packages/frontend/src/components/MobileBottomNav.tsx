@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarDays, ChartNoAxesCombined, House, Plus, UserRound } from "lucide-react";
+import { CalendarDays, ChartNoAxesCombined, House, Plus, Trophy, UserRound } from "lucide-react";
 import { useTickr } from "../hooks/useTickr";
 import { useMyProfile } from "../hooks/useMyProfile";
 import { cn } from "../lib/cn";
@@ -11,6 +11,7 @@ const items = [
   { href: "/", label: "Home", icon: House },
   { href: "/fixtures", label: "Fixtures", icon: CalendarDays },
   { href: "/markets", label: "Markets", icon: ChartNoAxesCombined },
+  { href: "/campaign", label: "Jackpot", icon: Trophy },
 ];
 
 export function MobileBottomNav() {
@@ -26,7 +27,7 @@ export function MobileBottomNav() {
 
   return (
     <nav aria-label="Main navigation" className="fixed inset-x-0 bottom-0 z-40 border-t border-black/10 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_28px_rgba(0,0,0,0.08)] backdrop-blur-xl md:hidden dark:border-white/10 dark:bg-[#101722]/95">
-      <div className="mx-auto grid h-[4.5rem] max-w-lg grid-cols-5 items-center px-2">
+      <div className="mx-auto grid h-[4.5rem] max-w-lg grid-cols-6 items-center px-2">
         {items.slice(0, 2).map(({ href, label, icon: Icon }) => {
           const active = href === "/" ? pathname === "/" : pathname === href;
           return <Link key={href} href={href} aria-current={active ? "page" : undefined} className={linkClass(active)}><Icon className="h-5 w-5" strokeWidth={active ? 2.5 : 2} /><span>{label}</span></Link>;

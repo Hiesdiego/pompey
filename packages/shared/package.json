@@ -10,6 +10,7 @@
     "./chains": "./src/chains.ts",
     "./teams": "./src/teams.ts",
     "./matchScore": "./src/matchScore.ts",
+    "./jackpot": "./src/jackpot.ts",
     "./constants": "./src/constants.ts"
   },
   "scripts": {

@@ -77,6 +77,8 @@ import { ArenaCupService } from "./services/arenaCupService.js";
 import { ArenaRatings } from "./services/arenaRatings.js";
 import { ArenaCommentary } from "./services/arenaCommentary.js";
 import { buildArenaRouter } from "./api/arenaRoutes.js";
+import { jackpotScope } from "@tickr/shared/jackpot";
+import { JackpotCampaign, type CampaignFixture } from "./services/jackpotCampaign.js";
 
 async function main(): Promise<void> {
 
@@ -182,6 +184,37 @@ async function main(): Promise<void> {
     ? new StockCheckpointSubmitter(stockPriceFeed)
     : null;
   const stockReader = stockEnabled ? new StockChainReader() : null;
+  const jackpotCampaign = new JackpotCampaign(db, {
+    scope: jackpotScope(config.chainEnv, config.contracts.matchRegistrySeason1, String(config.seasonId), stockConfig.contracts.matchRegistry, String(stockConfig.seasonId)),
+    fixtures: () => {
+      const cryptoSlots = lifecycle.getScheduledKickoffs();
+      const stockSlots = stockLifecycle?.getScheduledKickoffs();
+      const crypto: CampaignFixture[] = lifecycle.getFixtures().flatMap((f) => {
+        const home = TICKR_TEAMS.find((t) => t.teamId === f.homeTeamId);
+        const away = TICKR_TEAMS.find((t) => t.teamId === f.awayTeamId);
+        const kickoff = f.kickoffMs || cryptoSlots.get(f.fixtureId);
+        if (!home || !away || !kickoff) return [];
+        return [{ league: "crypto", seasonId: String(config.seasonId), fixtureId: String(f.fixtureId),
+          home: { teamId: home.teamId, name: home.name, symbol: home.symbol },
+          away: { teamId: away.teamId, name: away.name, symbol: away.symbol },
+          kickoff: new Date(kickoff).toISOString(), settled: f.settled, voided: f.voided, outcome: null }];
+      });
+      const stocks: CampaignFixture[] = (stockLifecycle?.getFixtures() ?? []).flatMap((f) => {
+        const home = STOCK_TEAMS.find((t) => t.teamId === f.homeTeamId);
+        const away = STOCK_TEAMS.find((t) => t.teamId === f.awayTeamId);
+        const kickoff = f.kickoffMs || stockSlots?.get(f.fixtureId);
+        if (!home || !away || !kickoff) return [];
+        return [{ league: "stocks", seasonId: String(stockConfig.seasonId), fixtureId: String(f.fixtureId),
+          home: { teamId: home.teamId, name: home.name, symbol: home.tokenSymbol },
+          away: { teamId: away.teamId, name: away.name, symbol: away.tokenSymbol },
+          kickoff: new Date(kickoff).toISOString(), settled: f.settled, voided: f.voided ?? false, outcome: null }];
+      });
+      return [...crypto, ...stocks];
+    },
+    pool: (f) => f.league === "stocks"
+      ? stockReader!.getStockPool(BigInt(f.seasonId), BigInt(f.fixtureId))
+      : reader.getPool(BigInt(f.seasonId), BigInt(f.fixtureId)),
+  });
   const cryptoCommentaryNews = new LeagueNews(newsFeeds("crypto"));
   const stockCommentaryNews = new LeagueNews(newsFeeds("stocks"));
   const cryptoName = (id: number) => TICKR_TEAMS.find((t) => t.teamId === id)?.name ?? `Team ${id}`;
@@ -477,6 +510,7 @@ async function main(): Promise<void> {
         stockNavPoller.on("status", (status) => stockListService.setHot(status === "polling"));
       }
     }
+    jackpotCampaign.start();
     if (cupLifecycle) {
       try {
         await cupLifecycle.start();
@@ -544,6 +578,7 @@ async function main(): Promise<void> {
   const shutdown = (signal: string) => {
     logger.info("[backend] shutting down", { signal });
     liveWs.stop();
+    jackpotCampaign.stop();
     stockLifecycle?.stop();
     stockNavPoller?.stop();
     stockCheckpointSubmitter?.stop();

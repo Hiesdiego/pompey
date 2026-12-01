@@ -35,6 +35,7 @@ const NAV = [
 ];
 
 const QUICK_NAV = [
+  { href: "/campaign", label: "Jackpot", pink: false },
   { href: "/arena", label: "Meme Arena", pink: true },
   { href: "/stocks", label: "Stock League", pink: false },
   { href: "/fixtures?league=crypto", label: "Crypto fixtures", pink: false },
