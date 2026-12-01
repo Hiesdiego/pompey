@@ -2,9 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarDays, ChartNoAxesCombined, House, Plus, Trophy, UserRound } from "lucide-react";
-import { useTickr } from "../hooks/useTickr";
-import { useMyProfile } from "../hooks/useMyProfile";
+import { CalendarDays, ChartNoAxesCombined, House, Plus, Trophy } from "lucide-react";
 import { cn } from "../lib/cn";
 
 const items = [
@@ -16,10 +14,6 @@ const items = [
 
 export function MobileBottomNav() {
   const pathname = usePathname();
-  const { authenticated, login } = useTickr();
-  const { profile } = useMyProfile();
-  const profileHref = profile?.username ? `/${encodeURIComponent(profile.username)}` : null;
-  const profileActive = profileHref ? pathname === profileHref : false;
   const linkClass = (active: boolean) => cn(
     "flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-semibold transition-colors active:scale-95",
     active ? "text-[#1D4ED8] dark:text-[#7db3ff]" : "text-zinc-500 dark:text-zinc-400"
@@ -27,7 +21,7 @@ export function MobileBottomNav() {
 
   return (
     <nav aria-label="Main navigation" className="fixed inset-x-0 bottom-0 z-40 border-t border-black/10 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_28px_rgba(0,0,0,0.08)] backdrop-blur-xl md:hidden dark:border-white/10 dark:bg-[#101722]/95">
-      <div className="mx-auto grid h-[4.5rem] max-w-lg grid-cols-6 items-center px-2">
+      <div className="mx-auto grid h-[4.5rem] max-w-lg grid-cols-5 items-center px-2">
         {items.slice(0, 2).map(({ href, label, icon: Icon }) => {
           const active = href === "/" ? pathname === "/" : pathname === href;
           return <Link key={href} href={href} aria-current={active ? "page" : undefined} className={linkClass(active)}><Icon className="h-5 w-5" strokeWidth={active ? 2.5 : 2} /><span>{label}</span></Link>;
@@ -40,11 +34,6 @@ export function MobileBottomNav() {
           const active = pathname === href || (pathname.startsWith(`${href}/`) && pathname !== "/markets/create");
           return <Link key={href} href={href} aria-current={active ? "page" : undefined} className={linkClass(active)}><Icon className="h-5 w-5" strokeWidth={active ? 2.5 : 2} /><span>{label}</span></Link>;
         })}
-        {profileHref ? (
-          <Link href={profileHref} aria-current={profileActive ? "page" : undefined} className={linkClass(profileActive)}><UserRound className="h-5 w-5" strokeWidth={profileActive ? 2.5 : 2} /><span>Profile</span></Link>
-        ) : (
-          <button type="button" onClick={authenticated ? () => window.dispatchEvent(new Event("tickr:open-account-menu")) : login} className={linkClass(false)}><UserRound className="h-5 w-5" /><span>Profile</span></button>
-        )}
       </div>
     </nav>
   );
