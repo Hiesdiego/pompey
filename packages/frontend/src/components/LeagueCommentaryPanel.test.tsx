@@ -50,3 +50,17 @@ test("post-match analysis and attributed news remain visible in the archive", ()
   assert.match(html, /News &amp; numbers/);
   client.clear();
 });
+
+test("completed broadcasts show the host farewell, closing chapter and conversational replies", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  client.setQueryData(["league-commentary", "crypto", "3"], { selected: true, lines: [
+    { id: "closing:ora", voice: "analytics", kind: "post_match", phase: "closing", line: "Solana earn 3 league points.", minute: 60, createdAt: "2026-11-30T13:00:00Z" },
+    { id: "closing:dee", voice: "professional", kind: "post_match", phase: "closing", replyTo: "Rekt", broadcastComplete: true, line: "Thanks for following the match on Tickr. See you next round.", minute: 60, createdAt: "2026-11-30T13:00:01Z" },
+  ] });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(LeagueCommentaryPanel, { league: "crypto", fixtureId: "3", selected: true, settled: true })));
+  assert.match(html, /Broadcast complete/);
+  assert.match(html, /The league picture &amp; final word/);
+  assert.match(html, /Replying to Rekt/);
+  assert.match(html, />Post-match</);
+  client.clear();
+});

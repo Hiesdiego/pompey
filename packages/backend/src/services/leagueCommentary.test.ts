@@ -181,7 +181,7 @@ test("rejected model claims use verified fallback text and record the rejection"
   process.env.LEAGUE_COMMENTARY_ENABLED = "true";
   process.env.LEAGUE_COMMENTARY_LLM_PRO_API_KEY = "test-key";
   t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({
-    choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ factId: "primary", colour: "NVDA has led throughout." }) } }], usage: { total_tokens: 123 },
+    choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ factId: "host", colour: "NVDA has led throughout." }) } }], usage: { total_tokens: 123 },
   }), { status: 200 }));
   try {
     const b = await booth(); const service = await b.start(); b.at(1); await service.tick();
@@ -259,10 +259,74 @@ test("all three voices call stock scores and confirmed forfeits without duplicat
     assert.equal((await service.getLines("1")).length, 9);
     assert.ok((await service.getLines("1")).slice(-3).every((l) => l.kind === "post_match"));
     await service.tick();
-    assert.equal((await service.getLines("1")).length, 9);
+    assert.equal((await service.getLines("1")).length, 12);
+    assert.equal((await service.getLines("1")).at(-1)?.voice, "professional");
+    assert.match((await service.getLines("1")).at(-1)!.line, /thanks.*Tickr/i);
+    assert.equal((await service.getFeed("1")).at(-1)?.broadcastComplete, true);
+    await service.tick();
+    assert.equal((await service.getLines("1")).length, 12);
   } finally {
     service.stop();
     if (previousEnabled === undefined) delete process.env.LEAGUE_COMMENTARY_ENABLED;
     else process.env.LEAGUE_COMMENTARY_ENABLED = previousEnabled;
+  }
+});
+
+test("a full feed still completes both post-match exchanges after an interrupted closing reply", async () => {
+  const savedCap = process.env.LEAGUE_COMMENTARY_MAX_LINES_PER_MATCH;
+  const savedEnabled = process.env.LEAGUE_COMMENTARY_ENABLED;
+  process.env.LEAGUE_COMMENTARY_MAX_LINES_PER_MATCH = "10";
+  process.env.LEAGUE_COMMENTARY_ENABLED = "false";
+  try {
+    const b = await booth({ context: async () => ({ fetchedAt: new Date().toISOString(), statements: { gap: "NVDA hold a 2-point advantage over AAPL in the latest table." } }) });
+    const service = await b.start(); b.at(1); await service.tick();
+    assert.equal((await service.getLines("1")).length, 2);
+    b.at(10); await service.tick();
+    assert.equal((await service.getLines("1")).length, 2);
+    b.f.settled = true;
+    await service.tick(); // full-time
+    await service.tick(); // review
+    b.db.failNextVoice("professional");
+    await service.tick(); // closing discussion, host write fails
+    let feed = await service.getFeed("1");
+    assert.equal(feed.some((l) => l.broadcastComplete), false);
+    const restarted = await b.start();
+    await restarted.tick();
+    feed = await restarted.getFeed("1");
+    assert.equal(feed.length, 10);
+    assert.equal(feed.filter((l) => l.broadcastComplete).length, 1);
+    assert.equal(feed.at(-1)?.voice, "professional");
+    assert.equal(feed.at(-1)?.replyTo, "Rekt");
+    assert.match(feed.find((l) => l.phase === "closing")!.line, /league points.*2-point advantage/);
+    await restarted.tick();
+    assert.equal((await restarted.getFeed("1")).length, 10);
+  } finally {
+    if (savedCap === undefined) delete process.env.LEAGUE_COMMENTARY_MAX_LINES_PER_MATCH; else process.env.LEAGUE_COMMENTARY_MAX_LINES_PER_MATCH = savedCap;
+    if (savedEnabled === undefined) delete process.env.LEAGUE_COMMENTARY_ENABLED; else process.env.LEAGUE_COMMENTARY_ENABLED = savedEnabled;
+  }
+});
+
+test("successful conversational scripts receive the actual previous speaker and preserve verified facts", async (t) => {
+  const savedEnabled = process.env.LEAGUE_COMMENTARY_ENABLED, savedKey = process.env.LEAGUE_COMMENTARY_LLM_API_KEY;
+  process.env.LEAGUE_COMMENTARY_ENABLED = "true";
+  process.env.LEAGUE_COMMENTARY_LLM_API_KEY = "test-shared-key";
+  const requests: { messages: { role: string; content: string }[] }[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const request = JSON.parse(String(init?.body)); requests.push(request);
+    const context = JSON.parse(request.messages[1].content);
+    const id = Object.keys(context.allowedFacts)[0];
+    return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ script: `{{${id}}}` }) } }], usage: { total_tokens: 100 } }));
+  });
+  try {
+    const b = await booth(); const service = await b.start(); b.at(1); await service.tick();
+    assert.equal(requests.length, 2);
+    const reply = JSON.parse(requests[1].messages[1].content);
+    assert.equal(reply.replyTo.speaker, "Dee");
+    assert.equal(reply.replyTo.text, (await service.getLines("1"))[0].line);
+    assert.ok(b.db.tables.get("league_commentary_lines")!.every((r) => r.generation_source === "model"));
+    assert.equal((await service.getFeed("1"))[1].replyTo, "Dee");
+  } finally {
+    if (savedEnabled === undefined) delete process.env.LEAGUE_COMMENTARY_ENABLED; else process.env.LEAGUE_COMMENTARY_ENABLED = savedEnabled;
+    if (savedKey === undefined) delete process.env.LEAGUE_COMMENTARY_LLM_API_KEY; else process.env.LEAGUE_COMMENTARY_LLM_API_KEY = savedKey;
   }
 });

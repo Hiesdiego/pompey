@@ -51,7 +51,7 @@ import { SocialIndexer } from "./services/socialIndexer.js";
 import { CupLeaderboardIndexer } from "./services/cupLeaderboardIndexer.js";
 import { stockConfigured, stockConfig } from "./stockConfig.js";
 import { LeagueCommentary } from "./services/leagueCommentary.js";
-import { LeagueNews, leagueContextProvider, type PastMatch } from "./services/leagueCommentaryContext.js";
+import { LeagueNews, leagueContextProvider, newsFeeds, type PastMatch } from "./services/leagueCommentaryContext.js";
 import { publicClient } from "./lib/rpc.js";
 import { createStockPublicClient } from "./services/stockSnapshotSubmitter.js";
 import { STOCK_TEAMS } from "./services/stockTeams.js";
@@ -182,7 +182,8 @@ async function main(): Promise<void> {
     ? new StockCheckpointSubmitter(stockPriceFeed)
     : null;
   const stockReader = stockEnabled ? new StockChainReader() : null;
-  const commentaryNews = new LeagueNews();
+  const cryptoCommentaryNews = new LeagueNews(newsFeeds("crypto"));
+  const stockCommentaryNews = new LeagueNews(newsFeeds("stocks"));
   const cryptoName = (id: number) => TICKR_TEAMS.find((t) => t.teamId === id)?.name ?? `Team ${id}`;
   const stockName = (id: number) => STOCK_TEAMS.find((t) => t.teamId === id)?.name ?? `Team ${id}`;
   const cryptoCommentary = new LeagueCommentary(db, {
@@ -191,7 +192,7 @@ async function main(): Promise<void> {
     fixtures: () => lifecycle.getFixtures(), scheduled: () => lifecycle.getScheduledKickoffs(),
     symbol: (id) => TICKR_TEAMS.find((t) => t.teamId === id)?.symbol ?? `Team ${id}`,
     name: cryptoName,
-    news: () => commentaryNews.get(),
+    news: () => cryptoCommentaryNews.get(),
     context: leagueContextProvider({ league: "crypto", name: cryptoName, standings: () => reader.getLeagueTable(config.seasonId),
       form: async (home, away, fixtureId) => {
         const form = await reader.getRecentForm(config.seasonId, home, away, lifecycle.getFixtures().filter((f) => f.fixtureId !== fixtureId));
@@ -205,7 +206,7 @@ async function main(): Promise<void> {
     fixtures: () => stockLifecycle.getFixtures(), scheduled: () => stockLifecycle.getScheduledKickoffs(),
     symbol: (id) => STOCK_TEAMS.find((t) => t.teamId === id)?.ticker ?? `Team ${id}`,
     name: stockName,
-    news: () => commentaryNews.get(),
+    news: () => stockCommentaryNews.get(),
     context: leagueContextProvider({ league: "stocks", name: stockName, standings: () => stockReader.getStockLeagueTable(stockConfig.seasonId),
       form: async (home, away, fixtureId) => {
         const recent = async (team: number): Promise<PastMatch[]> => {

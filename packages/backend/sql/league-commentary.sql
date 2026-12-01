@@ -42,7 +42,9 @@ create table if not exists league_commentary_observations (
 );
 alter table league_commentary_observations enable row level security;
 
--- Separate full-time calls from the following three-voice analysis exchange.
+-- Separate full-time calls from the verdict and closing discussions.
+-- The facts JSON stores phase, topic, emotion and the producer's turn facts.
+-- The conversational booth upgrade needs no additional columns.
 alter table league_commentary_lines drop constraint if exists league_commentary_lines_kind_check;
 alter table league_commentary_lines add constraint league_commentary_lines_kind_check
   check (kind in ('kickoff', 'score', 'interval', 'full_time', 'post_match'));

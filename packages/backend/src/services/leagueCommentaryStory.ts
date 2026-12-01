@@ -14,8 +14,12 @@ export interface Story {
   symbols?: string[];
   sources?: { label: string; url: string; publishedAt?: string }[];
   newsUrl?: string;
+  phase?: "opening" | "live" | "review" | "closing";
+  topic?: string;
+  emotion?: "welcoming" | "electric" | "tense" | "reflective" | "measured";
+  turnFacts?: Partial<Record<Voice, string[]>>;
 }
-export interface StoryLine { id?: string; voice: Voice; kind: Kind; minute?: number | null; event?: MatchEvent | null; facts?: Story | null }
+export interface StoryLine { id?: string; voice: Voice; kind: Kind; line?: string; minute?: number | null; event?: MatchEvent | null; facts?: Story | null }
 export const voices: Voice[] = ["professional", "witty", "analytics"];
 export const names = { professional: "Dee", witty: "Rekt", analytics: "Ora" };
 const leader = (s: Observation) => Math.sign(s.scoreA - s.scoreB);
@@ -73,6 +77,11 @@ export function matchStory(input: {
       if (next) lastLeader = next;
     }
     statements.momentumSummary = `${reversals} lead reversals across ${observedScores.length} recorded observations. ${board} at full-time.`;
+    const deficit = observedScores.find((sample) => leader(c) !== 0 && leader(sample) === -leader(c));
+    statements.turningPoint = deficit ? `${leading} were behind ${deficit.scoreA}-${deficit.scoreB} at ${deficit.minute}' in our recorded action and finished ahead ${c.scoreA}-${c.scoreB}.`
+      : reversals > 0 ? `We recorded ${reversals} changes of leader before the ${c.scoreA}-${c.scoreB} finish.`
+      : leader(c) === 0 ? `The final word is a draw: ${board}. Our recorded action contains ${reversals} changes of leader.`
+      : `${board} at the finish. No change of leader appears in our recorded action; that doesn't cover gaps in observation.`;
   }
   if (kind !== "full_time" && kind !== "post_match") {
     for (const [side, team, other, bps] of [["A", a, b, c.bpsA], ["B", b, a, c.bpsB]] as const) {
@@ -98,6 +107,9 @@ export function matchStory(input: {
     statements.review = input.forfeit ? `The ${c.scoreA}-${c.scoreB} result came from a forfeit. It is not a measure of normal price performance.`
       : `${a} finished with ${c.scoreA} goals and ${b} with ${c.scoreB}. ${earlier ? `${leading} had to recover from the earlier deficit we recorded.` : "That is the confirmed outcome; the live score remained provisional until settlement."}`;
   }
+  statements.stakes = kind === "full_time" || kind === "post_match"
+    ? leader(c) === 0 ? `The draw earns ${a} and ${b} a league point each.` : `${leading} earn 3 league points from this result; ${leader(c) > 0 ? b : a} take none.`
+    : leader(c) === 0 ? `If this provisional score holds, ${a} and ${b} would take a league point each.` : `If this provisional score holds, ${leading} would take 3 league points.`;
   statements.welcomeTake = `Good to be here, Dee. ${a} and ${b} should give us plenty to talk about.`;
   statements.take = event === "score_reduction" ? "Dee, that is why we keep a little patience with the live calls."
     : input.holding ? "Dee, I would let this move breathe before reaching for a celebration."
@@ -113,6 +125,8 @@ export function matchStory(input: {
 
 /** Dee hosts; Rekt reacts or offers a quiet take; Ora supplies bulletins. */
 export function speakingTurns(story: Story, kind: Kind, _lines: StoryLine[]): Voice[] {
+  if (story.phase === "closing") return ["analytics", "witty", "professional"];
+  if (story.turnFacts && kind === "interval") return ["analytics", "professional", "witty"];
   if (kind === "post_match" || story.event === "news") return ["analytics", "professional", "witty"];
   if (kind === "kickoff" || kind === "full_time" || kind === "score") return ["professional", "witty"];
   if (story.holding || story.event === "pressure" || story.current.minute % 10 < 5) return ["analytics", "professional", "witty"];
@@ -138,6 +152,8 @@ const colour: Record<MatchEvent, string[]> = {
 };
 
 export function factChoices(story: Story, voice: Voice, recent: string[] = []): string[] {
+  const directed = story.turnFacts?.[voice]?.filter((id) => !!story.statements[id]);
+  if (directed?.length) return directed;
   const keys = Object.keys(story.statements);
   const fresh = (ids: string[]) => {
     const unseen = ids.filter((id) => !recent.some((line) => line.includes(story.statements[id])));
@@ -157,6 +173,7 @@ export function factChoices(story: Story, voice: Voice, recent: string[] = []): 
 
 export function fallbackLine(story: Story, voice: Voice, recent: string[], variant = 0) {
   const choices = factChoices(story, voice, recent);
+  if (story.turnFacts?.[voice]?.length) return story.statements[choices[variant % choices.length]];
   const start = (variant + voices.indexOf(voice)) % choices.length;
   const prefix = story.event === "full_time" || story.event === "forfeit" || story.event === "analysis" ? "" : `${story.current.minute}': `;
   if (voice === "analytics") return `${prefix}${story.statements[choices[start]]}`.slice(0, 280);

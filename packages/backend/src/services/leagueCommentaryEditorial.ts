@@ -23,6 +23,5 @@ export function editorialStory(story: Story, kind: Kind, context: LeagueContext 
       : `Thanks, Ora. That gives us something useful to watch as ${story.teamA} and ${story.teamB} continue.`;
     if (story.current.minute >= 20 && story.current.minute % 20 < 5) statements.hostReaction += " Stay with us here on Tickr.";
   }
-  if (kind === "post_match") statements.review += " Follow the next round here on Tickr.";
   return result;
 }

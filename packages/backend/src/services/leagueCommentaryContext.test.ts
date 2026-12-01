@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseNews, relevantNews, leagueStatements, leagueContextProvider, LeagueNews, baseStocksContext } from "./leagueCommentaryContext.js";
+import { parseNews, relevantNews, leagueStatements, leagueContextProvider, LeagueNews, baseStocksContext, newsIdentity } from "./leagueCommentaryContext.js";
 import { heldScore } from "./leagueCommentaryHold.js";
 
 test("news accepts fresh attributed RSS and rejects stale, future and injected items", () => {
@@ -19,6 +19,10 @@ test("news accepts fresh attributed RSS and rejects stale, future and injected i
   assert.equal(relevantNews(parsed, ["Bitcoin", "BTC"]).length, 0);
   assert.equal(relevantNews(parsed, ["Solana", "SOL"]).length, 1);
   assert.equal(relevantNews([{ ...parsed[0], title: "Markets are near an important point" }], ["NEAR"]).length, 0);
+  const macro = { ...parsed[0], title: "Federal Reserve announces its interest rate decision" };
+  assert.equal(relevantNews([macro], ["Apple", "AAPL"], "stocks").length, 1);
+  assert.equal(relevantNews([{ ...macro, title: "Celebrity announces a new tour" }], ["Apple", "AAPL"], "stocks").length, 0);
+  assert.equal(relevantNews([macro, parsed[0]], ["Solana"], "crypto")[0].title, parsed[0].title);
 });
 
 test("news cache shares requests and never serves stale news after a failed refresh", async (t) => {
@@ -70,4 +74,28 @@ test("settlement refreshes league context and passes the current fixture to the 
   assert.equal(reads, 1);
   assert.match((await provider(0, 1, 42n, true)).statements.standingA, /6 league points/);
   assert.equal(reads, 2);
+});
+
+test("research merges surviving feeds, parses Atom and deduplicates tracking links", async (t) => {
+  const now = Date.parse("2026-11-30T12:00:00Z");
+  const item = { title: "Solana developers publish a network update", url: "https://example.com/solana?utm_source=rss", publishedAt: "2026-11-30T11:00:00Z" };
+  t.mock.method(globalThis, "fetch", async (url: Parameters<typeof fetch>[0]) => {
+    if (String(url).includes("offline")) throw new Error("offline");
+    return new Response(JSON.stringify([item, { ...item, url: "https://example.com/solana" }]));
+  });
+  const feed = new LeagueNews(["https://offline.example/feed", "https://example.com/feed"]);
+  assert.equal((await feed.get(now)).length, 1);
+  assert.equal(newsIdentity(item), "https://example.com/solana");
+  const atom = `<feed><entry><title>Solana developers publish a network update</title><link rel="alternate" href="https://example.com/solana"/><published>2026-11-30T11:00:00Z</published></entry></feed>`;
+  assert.equal(parseNews(atom, now)[0]?.url, "https://example.com/solana");
+});
+
+test("form narratives use observed streaks and label the available head-to-head sample", () => {
+  const statements = leagueStatements([
+    { teamId: 0, played: 4, won: 3, drawn: 1, lost: 0, points: 10 },
+    { teamId: 1, played: 4, won: 2, drawn: 0, lost: 2, points: 6 },
+  ], 0, 1, (id) => id === 0 ? "Solana" : "Bitcoin", { home: Array.from({ length: 3 }, () => ({ opponentTeamId: 1, result: "W", goalsFor: 2, goalsAgainst: 1 })), away: [] });
+  assert.match(statements.streakA, /3 consecutive wins/);
+  assert.match(statements.gap, /4-point advantage/);
+  assert.match(statements.headToHead, /available recent form.*2-1/);
 });
