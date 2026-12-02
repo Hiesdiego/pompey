@@ -8,6 +8,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { WatchButton } from "./WatchButton";
+import { fixtureWatchKey } from "../lib/watchTargets";
 import { Clock } from "lucide-react";
 import { cn } from "../lib/cn";
 import { isoToMs } from "../lib/format";
@@ -154,7 +156,7 @@ export function FixtureCard({
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
     <Link
       href={`/match/${fixture.fixtureId}`}
       className={cn(
@@ -182,6 +184,7 @@ export function FixtureCard({
         </div>
       </div>
     </Link>
+      <div className="mt-2 flex justify-end"><WatchButton marketId={fixtureWatchKey("crypto", fixture.seasonId, fixture.fixtureId)} label={`${fixture.home.name} vs ${fixture.away.name}`} compact /></div>
       {stakable && (
         <div className="mt-2 px-1">
           <QuickStakeChips outcomes={quickOutcomes} bettingOpen onPick={openQuickStake} />

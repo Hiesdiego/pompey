@@ -1,6 +1,6 @@
 "use client";
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { qks } from "./keys";
 import {
   STOCK_MARKET_FACTORY_ADDRESS,
@@ -18,7 +18,6 @@ export function useStockMarket(id: bigint | null | undefined) {
     enabled: id !== null && id !== undefined && Boolean(STOCK_MARKET_FACTORY_ADDRESS),
     staleTime: 10_000,
     refetchInterval: 15_000,
-    placeholderData: keepPreviousData,
   });
 
   return {

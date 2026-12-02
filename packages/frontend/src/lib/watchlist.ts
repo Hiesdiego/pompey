@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { isWatchKey } from "./watchTargets";
 import { useTickr } from "../hooks/useTickr";
 
 export interface WatchEntry {
   marketId: string;
+  label?: string;
   expiresAt?: number;
   nearTarget: boolean;
   closing: boolean;
@@ -14,6 +16,7 @@ export interface WatchEntry {
 export interface WatchNotice {
   key: string;
   marketId: string;
+  label?: string;
   message: string;
   at: number;
 }
@@ -36,9 +39,10 @@ export function readWatchlist(wallet: string): WatchEntry[] {
   const now = Date.now();
   const active = entries.filter((entry): entry is WatchEntry =>
     !!entry && typeof entry === "object" && typeof entry.marketId === "string" &&
-    /^(?:(?:n|v)-)?(?:0|[1-9]\d*)$/.test(entry.marketId) && (!entry.expiresAt || (Number.isFinite(entry.expiresAt) && entry.expiresAt > now)))
+    isWatchKey(entry.marketId) && (!entry.expiresAt || (Number.isFinite(entry.expiresAt) && entry.expiresAt > now)))
     .map((entry) => ({
       marketId: entry.marketId,
+      label: typeof entry.label === "string" ? entry.label.slice(0, 120) : undefined,
       expiresAt: entry.expiresAt || now + WATCH_LIFETIME_MS,
       nearTarget: entry.nearTarget === true,
       closing: entry.closing === true,
@@ -82,12 +86,12 @@ export function useWatchlist() {
     return () => { window.clearInterval(timer); window.removeEventListener(eventName, update); window.removeEventListener("storage", update); };
   }, [wallet]);
 
-  const toggle = useCallback((marketId: string) => {
+  const toggle = useCallback((marketId: string, label?: string) => {
     if (!wallet) return;
     const old = readWatchlist(wallet);
     saveWatchlist(wallet, old.some((e) => e.marketId === marketId)
       ? old.filter((e) => e.marketId !== marketId)
-      : [...old, { marketId, nearTarget: true, closing: true, settled: true, expiresAt: Date.now() + WATCH_LIFETIME_MS }]);
+      : [...old, { marketId, label, nearTarget: true, closing: true, settled: true, expiresAt: Date.now() + WATCH_LIFETIME_MS }]);
   }, [wallet]);
 
   const setAlert = useCallback((marketId: string, field: "nearTarget" | "closing" | "settled", enabled: boolean) => {

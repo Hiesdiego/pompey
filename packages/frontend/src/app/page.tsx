@@ -1,5 +1,6 @@
 "use client";
 
+import { CryptoTargetCard } from "../components/CryptoTargetCard";
 import { CommentaryBadge } from "../components/CommentaryBadge";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -158,6 +159,8 @@ function MarketCard({ market, teams, fixtures, prices, priceFresh, featured = fa
     };
   });
 
+  if (market.templateId === TEMPLATES.TARGET) return <CryptoTargetCard market={{ ...market, id: BigInt(market.id), marketKey: market.marketKey ?? String(market.id), factoryAddress: market.factoryAddress ?? MARKET_FACTORY_ADDRESS, bettingCloseTime: BigInt(market.bettingCloseTime), endTime: BigInt(market.endTime), seedAmount: BigInt(market.seedAmount), totalStaked: BigInt(market.totalStaked), winnerBitmap: BigInt(market.winnerBitmap), payoutPerShare: BigInt(market.payoutPerShare), params: market.params as `0x${string}`, outcomeTotals: market.outcomeTotals.map(BigInt), lastStakeAt: 0 }} teams={teams.map((t, i) => ({ teamId: i, name: t.symbol, symbol: t.symbol }))} feesBps={feesBps} quoteAsOf={quoteAsOf} />;
+
   // Chips are buttons, so they sit outside the <Link> (invalid nesting
   // otherwise); the wrapper carries `group` for hover reveal.
   return (
@@ -227,63 +230,37 @@ function MarketCard({ market, teams, fixtures, prices, priceFresh, featured = fa
   );
 }
 
-function FeaturedCarousel({ markets, teams, fixtures, prices, priceFresh, loading }: { markets: MarketSummary[]; teams: { symbol: string }[]; fixtures: ApiFixture[]; prices: Record<string, number>; priceFresh: boolean; loading: boolean }) {
+function FeaturedCarousel({ markets, teams, fixtures, stockFixtures, prices, priceFresh, loading }: { markets: MarketSummary[]; teams: { symbol: string }[]; fixtures: ApiFixture[]; stockFixtures: StockApiFixture[]; prices: Record<string, number>; priceFresh: boolean; loading: boolean }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
-  const [lastInteractionAt, setLastInteractionAt] = useState(0);
-  const market = markets[activeIndex];
-  const count = markets.length;
-  const ADVANCE_MS = 7000;
-  const PAUSE_CAP_MS = 10000;
-  // Records an interaction inside the widget. With pause set, the carousel
-  // pauses and the pause is capped at PAUSE_CAP_MS after this interaction.
-  // Without pause, the interaction only refreshes the cap of a pause that is
-  // already active and resets the advance countdown through the effect below.
-  const noteInteraction = (pause: boolean) => {
-    setLastInteractionAt(Date.now());
-    if (pause) setPaused(true);
-  };
-  // Manual navigation helpers: every user triggered slide change records an
-  // interaction, so the advance countdown restarts from that moment and any
-  // active pause is capped from that moment instead of from an earlier one.
-  const goToPrevious = () => { setLastInteractionAt(Date.now()); setActiveIndex((index) => (index - 1 + count) % count); };
-  const goToNext = () => { setLastInteractionAt(Date.now()); setActiveIndex((index) => (index + 1) % count); };
-  const goToSlide = (target: number) => { setLastInteractionAt(Date.now()); setActiveIndex(target); };
-  useEffect(() => setActiveIndex((index) => Math.min(index, Math.max(0, markets.length - 1))), [markets.length]);
-  // A pause never outlives the cap: once PAUSE_CAP_MS has passed since the
-  // last interaction the pause clears on its own, even if the pointer never
-  // leaves the widget and even if focus is still inside it. Repeated
-  // interactions reschedule this timer, so the cap always runs from the
-  // most recent interaction.
+  const [interacting, setInteracting] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
   useEffect(() => {
-    if (!paused) return;
-    const remaining = lastInteractionAt ? Math.max(0, lastInteractionAt + PAUSE_CAP_MS - Date.now()) : PAUSE_CAP_MS;
-    const timer = window.setTimeout(() => setPaused(false), remaining);
-    return () => window.clearTimeout(timer);
-  }, [paused, lastInteractionAt]);
-  // Advance timer: a one shot timeout instead of an interval, restarted
-  // whenever the slide, the pause state, the slide count or the last
-  // interaction changes. A manual slide change therefore gets a full
-  // ADVANCE_MS before the next auto advance, and when a pause ends the
-  // countdown starts fresh from the resume moment.
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReduceMotion(query.matches); update();
+    query.addEventListener("change", update); return () => query.removeEventListener("change", update);
+  }, []);
+  const topFixtures = useMemo(() => [
+    ...fixtures.filter((f) => ["live","upcoming","scheduled"].includes(fixtureStatus(f))).map((fixture) => ({ kind: "crypto" as const, fixture, key: `fixture:crypto:${fixture.seasonId}:${fixture.fixtureId}`, live: fixtureStatus(fixture) === "live" })),
+    ...stockFixtures.filter((f) => ["live","upcoming","scheduled"].includes(stockFixtureStatus(f))).map((fixture) => ({ kind: "stocks" as const, fixture, key: `fixture:stocks:${fixture.seasonId}:${fixture.fixtureId}`, live: stockFixtureStatus(fixture) === "live" })),
+  ].sort((a, b) => Number(b.live) - Number(a.live) || Number(Boolean(b.fixture.commentarySelected)) - Number(Boolean(a.fixture.commentarySelected)) || Date.parse(a.fixture.kickoff ?? a.fixture.scheduledKickoff ?? a.fixture.windowStart) - Date.parse(b.fixture.kickoff ?? b.fixture.scheduledKickoff ?? b.fixture.windowStart)).slice(0, 4), [fixtures, stockFixtures]);
+  const marketSlides = markets.slice(0, 4).map((market) => ({ kind: "market" as const, market, key: `market:${market.marketKey ?? market.id}` }));
+  const slides = [...topFixtures.slice(0, 1), ...marketSlides.slice(0, 1), ...topFixtures.slice(1), ...marketSlides.slice(1)];
+  const count = slides.length;
+  const active = Math.min(activeIndex, Math.max(0, count - 1));
+  const slide = slides[active];
   useEffect(() => {
-    if (count < 2 || paused) return;
-    const timer = window.setTimeout(() => setActiveIndex((index) => (index + 1) % count), ADVANCE_MS);
+    if (count < 2 || paused || interacting || reduceMotion) return;
+    const timer = window.setTimeout(() => setActiveIndex((index) => (index + 1) % count), 8000);
     return () => window.clearTimeout(timer);
-  }, [count, paused, activeIndex, lastInteractionAt]);
-  if (!market && loading) return <div className={`${card} min-h-[390px] animate-pulse rounded-3xl p-8`} aria-label="Loading featured markets" />;
-  if (!market) return <div className={`${card} flex min-h-64 flex-col justify-center p-8`}><Sparkles className="h-6 w-6 text-[#2E7CF6]" /><h2 className="mt-4 font-display text-xl font-bold">No featured markets are open</h2><p className="mt-1 text-sm text-zinc-500">Top Gainer and Season Champion markets will appear here when available.</p></div>;
-  return <div aria-roledescription="carousel" aria-label="Featured markets" onMouseEnter={() => { if (typeof window !== "undefined" && window.matchMedia("(pointer: fine)").matches) noteInteraction(true); }} onMouseLeave={() => setPaused(false)} onFocusCapture={() => noteInteraction(true)} onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPaused(false); }} onPointerDownCapture={(event) => { if (event.pointerType === "touch") noteInteraction(true); else noteInteraction(false); }}>
-    <MarketCard key={market.marketKey ?? market.id} market={market} teams={teams} fixtures={fixtures} prices={prices} priceFresh={priceFresh} featured />
-    {markets.length > 1 && <div className="mt-3 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-1.5" aria-label={`Market ${activeIndex + 1} of ${markets.length}`}>
-        {markets.map((item, index) => <button key={item.marketKey ?? item.id} type="button" onClick={() => goToSlide(index)} aria-label={`Show featured market ${index + 1}`} aria-current={index === activeIndex ? "true" : undefined} className={`h-2 rounded-full transition-all ${index === activeIndex ? "w-6 bg-[#2E7CF6]" : "w-2 bg-zinc-300 dark:bg-zinc-600"}`} />)}
-      </div>
-      <div className="flex gap-2">
-        <button type="button" onClick={goToPrevious} className="rounded-xl border border-black/10 p-2 text-zinc-600 hover:bg-black/5 dark:border-white/10 dark:text-zinc-300 dark:hover:bg-white/5" aria-label="Previous featured market"><ChevronLeft className="h-4 w-4" /></button>
-        <button type="button" onClick={goToNext} className="rounded-xl border border-black/10 p-2 text-zinc-600 hover:bg-black/5 dark:border-white/10 dark:text-zinc-300 dark:hover:bg-white/5" aria-label="Next featured market"><ChevronRight className="h-4 w-4" /></button>
-      </div>
-    </div>}
+  }, [active, count, paused, interacting, reduceMotion]);
+  if (!slide && loading) return <div className={`${card} min-h-[390px] animate-pulse p-8`} role="status" aria-label="Loading featured fixtures and markets" />;
+  if (!slide) return <div className={`${card} p-8`}><Sparkles className="h-6 w-6 text-[#2E7CF6]" /><h2 className="mt-4 font-display text-xl font-bold">The next matchday is on its way</h2><p className="mt-2 text-sm text-zinc-500">New fixtures and featured markets appear here automatically.</p><Link href="/fixtures" className="btn-secondary mt-5">Explore fixtures</Link></div>;
+  return <div aria-roledescription="carousel" aria-label="Featured fixtures and markets" onMouseEnter={() => setInteracting(true)} onMouseLeave={() => setInteracting(false)} onFocusCapture={() => setInteracting(true)} onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setInteracting(false); }}>
+    <div aria-live={paused || interacting ? "polite" : "off"} aria-atomic="true" key={slide.key}>
+      {slide.kind === "market" ? <MarketCard market={slide.market} teams={teams} fixtures={fixtures} prices={prices} priceFresh={priceFresh} featured /> : <div className="surface-card p-5 sm:p-7"><div className="mb-5 flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-bold text-[#2E7CF6]">{slide.live ? "In play now" : "Match to watch"} / {slide.kind === "stocks" ? "Stock League" : "Crypto League"}</span>{slide.fixture.commentarySelected && <span className="rounded-full bg-[#2E7CF6]/10 px-3 py-1.5 text-sm font-semibold">Live commentary</span>}</div><h3 className="mb-5 font-display text-2xl font-black sm:text-3xl">{slide.fixture.home?.name} <span className="text-zinc-400">vs</span> {slide.fixture.away?.name}</h3>{slide.kind === "stocks" ? <StockFixtureCard fixture={slide.fixture} /> : <FixtureCard fixture={slide.fixture} />}<p className="mt-4 text-sm text-zinc-500">{slide.live ? "Follow the price action and live match score." : "Research the matchup and make your pick before staking closes."}</p></div>}
+    </div>
+    {count > 1 && <div className="mt-3 flex items-center justify-between gap-3"><span className="text-sm font-semibold text-zinc-500">{active + 1} of {count}</span><div className="flex gap-2"><button type="button" className="btn-secondary" onClick={() => setPaused((value) => !value)} aria-pressed={paused}>{paused ? "Play" : "Pause"}</button><button type="button" className="btn-secondary !px-3" onClick={() => setActiveIndex((active - 1 + count) % count)} aria-label="Previous featured item"><ChevronLeft className="h-5 w-5" /></button><button type="button" className="btn-secondary !px-3" onClick={() => setActiveIndex((active + 1) % count)} aria-label="Next featured item"><ChevronRight className="h-5 w-5" /></button></div></div>}
   </div>;
 }
 
@@ -397,7 +374,7 @@ export default function HomePage() {
   const liveMatches = fixtures.filter((f) => fixtureStatus(f) === "live");
   const upcoming = fixtures.filter((f) => { const s = fixtureStatus(f); return s === "upcoming" || s === "scheduled"; }).sort((a, b) => Date.parse(a.kickoff ?? a.scheduledKickoff ?? "") - Date.parse(b.kickoff ?? b.scheduledKickoff ?? "")).slice(0, 6);
   const liveStock = stockFixtures.filter((f) => stockFixtureStatus(f, stockUpdates[f.fixtureId]) === "live");
-  const upcomingStock = stockFixtures.filter((f) => { const s = stockFixtureStatus(f, stockUpdates[f.fixtureId]); return s === "upcoming" || s === "tba"; }).sort((a, b) => Date.parse(a.kickoff ?? a.windowStart) - Date.parse(b.kickoff ?? b.windowStart)).slice(0, 6);
+  const upcomingStock = stockFixtures.filter((f) => { const s = stockFixtureStatus(f, stockUpdates[f.fixtureId]); return s === "upcoming" || s === "scheduled"; }).sort((a, b) => Date.parse(a.kickoff ?? a.scheduledKickoff ?? a.windowStart) - Date.parse(b.kickoff ?? b.scheduledKickoff ?? b.windowStart)).slice(0, 6);
   const liveMemes = (arenaClashesQuery.data?.clashes ?? []).filter((c) => c.status === "inplay");
   const upcomingMemes = (arenaClashesQuery.data?.clashes ?? []).filter((c) => c.status === "upcoming").sort((a, b) => a.windowStart - b.windowStart).slice(0, 6);
   const closing = sorted.map((market) => ({ market, closesAt: market.bettingCloseTime * 1000 }))
@@ -405,15 +382,11 @@ export default function HomePage() {
   const names = teams.map((t) => ({ symbol: t.symbol }));
 
   return <div className="space-y-10 pb-14">
-    <section className="rounded-3xl border border-black/[.06] bg-gradient-to-br from-[#2E7CF6]/[.08] to-transparent px-6 py-7 dark:border-white/[.08] sm:px-8">
-      <h1 className="font-display text-3xl font-black tracking-tight text-zinc-950 dark:text-white sm:text-4xl">Crypto price prediction league on Base</h1>
-      <p className="mt-3 max-w-2xl text-sm leading-6 text-zinc-600 dark:text-zinc-300">TICKR turns real cryptocurrency price moves into football style fixtures. Follow the coin league table, explore prediction markets, and stake TICK on outcomes.</p>
-      <div className="mt-4 flex flex-wrap gap-4 text-sm font-bold text-[#2E7CF6]"><Link href="/how-to-play">How to play</Link><Link href="/about">How scoring works</Link></div>
-    </section>
+    <section className="relative overflow-hidden rounded-[2rem] bg-[#102951] px-6 py-9 text-white sm:px-10 sm:py-12"><div className="pointer-events-none absolute -right-24 -top-32 h-96 w-96 rounded-full bg-[#2E7CF6]/35 blur-3xl" /><div className="relative max-w-3xl"><p className="text-sm font-semibold text-blue-200">Crypto / Stocks / Meme Arena</p><h1 className="mt-4 max-w-2xl font-display text-4xl font-black leading-[1.1] tracking-tight sm:text-5xl">Real markets.<br />A whole new matchday.</h1><p className="mt-5 max-w-xl text-base leading-7 text-blue-100/80">Follow the fixtures. Read the price action. Back your prediction with TICK and watch the match unfold.</p><div className="mt-7 flex flex-wrap gap-3"><Link href="/fixtures" className="gradient-cta inline-flex min-h-12 items-center rounded-xl px-5 py-3 font-bold">Explore fixtures</Link><Link href="/markets" className="inline-flex min-h-12 items-center rounded-xl bg-white/15 px-5 py-3 font-bold hover:bg-white/25">Browse markets</Link><Link href="/how-to-play" className="inline-flex min-h-12 items-center px-3 text-sm font-semibold text-blue-100">How to play</Link></div></div><div className="relative mt-8 flex flex-wrap gap-3 text-sm font-semibold text-blue-100/90"><span className="rounded-full bg-white/10 px-4 py-2">{liveMatches.length + liveStock.length + liveMemes.length} matches live</span><span className="rounded-full bg-white/10 px-4 py-2">{upcoming.length + upcomingStock.length} fixtures up next</span><Link href="/campaign" className="rounded-full bg-white/10 px-4 py-2 hover:bg-white/20">500 USDC jackpot rewards</Link></div></section>
     <PriceTicker prices={prices} />
     {authenticated && <MyPicksDashboard markets={markets ?? []} fixtures={fixtures} teams={teams} />}
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_350px]">
-      <section><div className="mb-4"><p className="text-[11px] font-extrabold uppercase tracking-[.2em] text-[#2E7CF6]">The market is moving</p><h2 className="mt-1 font-display text-2xl font-extrabold tracking-tight text-zinc-950 dark:text-white sm:text-3xl">Featured markets</h2></div><FeaturedCarousel markets={featured} teams={names} fixtures={fixtures} prices={prices} priceFresh={priceStatus !== "stale"} loading={isLoading && !markets} /></section>
+      <section><div className="mb-4"><p className="text-[11px] font-extrabold uppercase tracking-[.2em] text-[#2E7CF6]">The market is moving</p><h2 className="mt-1 font-display text-2xl font-extrabold tracking-tight text-zinc-950 dark:text-white sm:text-3xl">In the spotlight</h2></div><FeaturedCarousel markets={featured} teams={names} fixtures={fixtures} stockFixtures={stockFixtures} prices={prices} priceFresh={priceStatus !== "stale"} loading={isLoading && !markets} /></section>
       <aside className="space-y-5"><section><div className="mb-3 flex items-center justify-between">{table === null ? <div className="skeleton h-5 w-28 rounded-md" aria-hidden /> : <h2 className="font-display text-base font-bold">League table</h2>}<Link href="/standings" className="text-xs font-bold text-[#2E7CF6]">Full table</Link></div><div className={card + " overflow-hidden p-2"}>{table === null ? <LeagueTableSkeleton rows={8} compact /> : <LeagueTable rows={table} limit={8} compact />}</div></section>
         <section className="hidden md:block"><div className="mb-3 flex items-center justify-between"><h2 className="font-display text-base font-bold">Stock league</h2><Link href="/stocks/standings" className="text-xs font-bold text-[#2E7CF6]">Full table</Link></div><div className={card + " overflow-hidden p-2"}>{stockTable.isPending ? <LeagueTableSkeleton rows={5} compact /> : stockTable.isError ? <p className="p-3 text-sm text-zinc-500">Stock standings are refreshing.</p> : <StockLeagueTable rows={stockTable.data ?? []} limit={5} compact />}</div></section>
         <section className="hidden md:block"><div className="mb-3 flex items-center justify-between"><h2 className="font-display text-base font-bold">Meme Arena rankings</h2><Link href="/arena" className="text-xs font-bold text-pink-500">Full rankings</Link></div><div className={card + " overflow-hidden p-2"}>{arenaRankings.isLoading ? <LeagueTableSkeleton rows={5} compact /> : <table className="w-full text-sm"><thead><tr className="border-b border-black/5 text-xs uppercase text-zinc-500 dark:border-white/10"><th className="p-2 text-left">#</th><th className="p-2 text-left">Meme</th><th className="p-2 text-right">Titles</th><th className="p-2 text-right">Pts</th></tr></thead><tbody>{(arenaRankings.data?.rankings ?? []).slice(0, 5).map((row) => <tr key={row.address} className="border-b border-black/5 last:border-0 dark:border-white/5"><td className="p-2 font-bold tabular-nums">{row.rank}</td><td className="p-2"><span className="flex items-center gap-2"><MemeLogo symbol={row.symbol} logoUrl={row.logoUrl} imageUrl={row.imageUrl} size={22} /><span className="max-w-24 truncate font-semibold" title={row.name}>{row.symbol}</span></span></td><td className="p-2 text-right tabular-nums">{row.titles}</td><td className="p-2 text-right font-bold tabular-nums text-pink-500">{Math.round(row.points).toLocaleString()}</td></tr>)}</tbody></table>}{!arenaRankings.isLoading && !arenaRankings.data?.rankings.length && <p className="p-3 text-sm text-zinc-500">{arenaRankings.isError ? "Rankings are refreshing." : "Rankings appear after the first cup."}</p>}</div></section>

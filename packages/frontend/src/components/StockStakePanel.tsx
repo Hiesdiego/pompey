@@ -1,4 +1,5 @@
 "use client";
+import { StakeAmountControl } from "./StakeAmountControl";
 
 import { useEffect, useMemo, useState } from "react";
 import { Loader2, Wallet, X } from "lucide-react";
@@ -282,11 +283,11 @@ export function StockStakePanel({
     <div
       className={
         bare
-          ? ""
-          : "glass rounded-3xl p-5 shadow-[0_16px_45px_rgba(15,23,42,.06)] sm:p-6"
+          ? "stake-panel !p-0"
+          : "stake-panel surface-card"
       }
     >
-      <div className="mb-5 flex items-center justify-between"><div><p className="text-[10px] font-extrabold uppercase tracking-[.18em] text-[#2E7CF6]">Your prediction</p><h3 className="mt-1 font-display text-lg font-extrabold text-zinc-900 dark:text-white">Place your stake</h3></div><span className="rounded-full bg-[#2E7CF6]/10 px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#2E7CF6]">TICK</span></div>
+      {!bare && <div className="mb-5 flex items-center justify-between"><div><p className="text-[10px] font-extrabold uppercase tracking-[.18em] text-[#2E7CF6]">Your prediction</p><h3 className="mt-1 font-display text-lg font-extrabold text-zinc-900 dark:text-white">Place your stake</h3></div><span className="rounded-full bg-[#2E7CF6]/10 px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#2E7CF6]">TICK</span></div>}
 
       {fixture.home && fixture.away && (
         <div className="mb-4 grid grid-cols-3 gap-2">
@@ -297,6 +298,7 @@ export function StockStakePanel({
           ].map((opt) => (
             <button
               key={opt.o}
+              aria-pressed={outcome === opt.o}
               onClick={() => setOutcome(opt.o)}
               disabled={busy}
               className={cn(
@@ -311,47 +313,7 @@ export function StockStakePanel({
         </div>
       )}
 
-      <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-        Amount (TICK), min {STOCK_MIN_STAKE_TICK}
-      </label>
-      <div className="min-w-0">
-        <input
-          type="text"
-          value={amountStr}
-          onChange={(e) => setAmountStr(e.target.value)}
-          inputMode="decimal"
-          aria-label="Stake amount in TICK"
-          disabled={busy}
-          className="w-full rounded-xl border border-black/10 bg-black/[.03] px-3 py-2.5 font-display text-lg font-bold tabular-nums text-zinc-900 outline-none transition-all placeholder:text-zinc-400 focus:border-[#2E7CF6] focus:ring-2 focus:ring-[#2E7CF6]/40 dark:border-white/10 dark:bg-white/5 dark:text-white dark:placeholder:text-zinc-600"
-          placeholder="10"
-        />
-        <div className="mt-2 flex flex-wrap gap-2">
-          {["10", "50", "100"].map((q) => (
-            <button
-              key={q}
-              onClick={() => setAmountStr(q)}
-              disabled={busy}
-              className="rounded-xl border border-black/10 px-3 py-1.5 text-sm font-semibold text-zinc-600 transition-all hover:border-[#2E7CF6]/60 hover:text-[#1D4ED8] active:scale-95 dark:border-white/10 dark:text-zinc-300 dark:hover:border-[#2E7CF6]/60 dark:hover:text-[#7db3ff]"
-            >
-              {q}
-            </button>
-          ))}
-          <button
-            onClick={() =>
-              setAmountStr(
-                balance !== null ? String(balance / 10n ** 18n) : "0"
-              )
-            }
-            disabled={busy}
-            className="rounded-xl border border-black/10 px-3 py-1.5 text-sm font-semibold text-zinc-600 transition-all hover:border-[#2E7CF6]/60 hover:text-[#1D4ED8] active:scale-95 dark:border-white/10 dark:text-zinc-300 dark:hover:border-[#2E7CF6]/60 dark:hover:text-[#7db3ff]"
-          >
-            MAX
-          </button>
-        </div>
-      </div>
-      <p className="mt-1 font-display text-xs tabular-nums text-zinc-500 dark:text-zinc-500">
-        Balance: {balance === null ? "–" : `${formatTick(balance)} TICK`}
-      </p>
+      <StakeAmountControl value={amountStr} onChange={setAmountStr} minimum={STOCK_MIN_STAKE_TICK} balance={balance} disabled={busy} />
 
       {estimatedPayout !== null && minOk && (
         <div className="mt-3 rounded-xl border border-[#2E7CF6]/20 bg-[#2E7CF6]/6 p-3 text-sm dark:bg-[#2E7CF6]/8">

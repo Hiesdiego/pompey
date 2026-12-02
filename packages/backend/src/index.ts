@@ -23,6 +23,10 @@
 
 
 import express from "express";
+import { PerformanceIndexer, type PerformanceSource } from "./services/performanceIndexer.js";
+import { arenaConfig } from "./arenaConfig.js";
+import { stockMarketConfig } from "./stockMarketConfig.js";
+import { buildResearchRouter } from "./api/researchRoutes.js";
 import { createServer } from "node:http";
 import { TICKR_TEAMS } from "@tickr/shared";
 import { config } from "./config.js";
@@ -155,6 +159,18 @@ async function main(): Promise<void> {
   const cupLifecycle = cupConfigured ? new CupLifecycle(cupPriceFeed, new CupSubmitter()) : null;
   const checkpointSubmitter = new CheckpointSubmitter(priceFeed, cupPriceFeed);
   const db = createSocialDb();
+  const performanceStart = BigInt(process.env.PERFORMANCE_SCAN_START_BLOCK || config.social.marketFactoryDeployBlock || config.results.scanStartBlock);
+  const performanceSources: PerformanceSource[] = [];
+  const addPerformance = (address: string, league: PerformanceSource["league"], kind: PerformanceSource["kind"], from = performanceStart) => {
+    if (/^0x[0-9a-f]{40}$/i.test(address) && !performanceSources.some((s) => s.address.toLowerCase() === address.toLowerCase())) performanceSources.push({ address: address as `0x${string}`, league, kind, fromBlock: from > 0n ? from : performanceStart });
+  };
+  for (const address of [config.contracts.marketFactory,config.contracts.previousMarketFactory,config.contracts.newMarketFactory]) addPerformance(address, "crypto", "market");
+  addPerformance(config.contracts.predictionPool, "crypto", "fixture");
+  addPerformance(stockConfig.contracts.predictionPool, "stocks", "fixture", stockConfig.leaderboard.scanStartBlock);
+  addPerformance(stockMarketConfig.factoryAddress, "stocks", "market", stockMarketConfig.factoryDeployBlock);
+  addPerformance(arenaConfig.factoryAddress, "memes", "clash", arenaConfig.factoryDeployBlock);
+  const performanceIndexer = new PerformanceIndexer(db, publicClient, config.chainEnv === "mainnet" ? 8453 : 84532, performanceSources);
+
   const cupCommentary = cupLifecycle ? new CupCommentary(cupLifecycle, cupPriceFeed, db) : null;
   const factoryKeeper = new FactoryKeeper(db);
   const previousFactoryKeeper = config.contracts.previousMarketFactory &&
@@ -420,6 +436,7 @@ async function main(): Promise<void> {
     next();
   });
   app.use(express.json());
+  app.use(buildResearchRouter());
   app.use(buildRouter({ reader, lifecycle, priceFeed, cupPriceFeed, coingecko, chainCache, commentary: cryptoCommentary, health: buildHealth }));
   if (stockEnabled && stockLifecycle && stockPriceFeed && stockNavPoller && stockReader && stockTpAggregator) {
     app.use(buildStockRouter({
@@ -562,6 +579,7 @@ async function main(): Promise<void> {
       logger.error("[backend] arena keeper failed to start", { error: String(err) });
     }
     try {
+      performanceIndexer.start();
       await socialIndexer.start();
     } catch (err) {
       logger.error("[backend] social indexer failed to start", { error: String(err) });
@@ -597,6 +615,7 @@ async function main(): Promise<void> {
     factoryKeeper.stop();
     previousFactoryKeeper?.stop();
     newFactoryKeeper?.stop();
+    performanceIndexer.stop();
     socialIndexer.stop();
     cupLeaderboardIndexer.stop();
     liveCupLeaderboardIndexer?.stop();

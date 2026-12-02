@@ -6,6 +6,9 @@
 
 "use client";
 
+import { usePrivy } from "@privy-io/react-auth";
+import { useTickr } from "./useTickr";
+import { spendingRequest } from "../lib/spendingControls";
 import { useCallback, useState } from "react";
 import { encodeFunctionData, type Abi, type Address, type Hex } from "viem";
 import { useSponsoredTransaction } from "./useSponsoredTransaction";
@@ -16,9 +19,22 @@ import { toast } from "../components/Toast";
 const WALLET_NOT_READY = "Your wallet is still connecting — try again in a moment.";
 
 export function useContractWrite() {
+  const { getAccessToken } = usePrivy();
+  const { playerAddress } = useTickr();
   const { sendSponsoredTx, sendBatchedTx, ready } = useSponsoredTransaction();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const reserveStake = useCallback(async (calls: Array<{ functionName: string; args?: unknown[] }>) => {
+    const amount = calls.filter((c) => c.functionName === "stake").reduce((sum, c) => sum + BigInt(String(c.args?.at(-1) ?? 0)), 0n);
+    if (amount <= 0n) return null;
+    if (!playerAddress) throw new Error(WALLET_NOT_READY);
+    const token = await getAccessToken();
+    if (!token) throw new Error("Sign in again before staking.");
+    const id = crypto.randomUUID();
+    await spendingRequest(token, playerAddress, { action: "reserve", id, amount: amount.toString() });
+    return { id, token, wallet: playerAddress };
+  }, [getAccessToken, playerAddress]);
 
   const write = useCallback(
     async (params: {
@@ -50,12 +66,15 @@ export function useContractWrite() {
           functionName: params.functionName,
           args: params.args as never[],
         });
+        const reservation = await reserveStake([params]);
         const hash = await sendSponsoredTx({ to: params.to ?? params.address!, data });
+        if (reservation) { try { await spendingRequest(reservation.token, reservation.wallet, { action: "broadcast", id: reservation.id, tx: hash }); } catch { /* Reservation remains counted if persistence is interrupted. */ } }
         // Optimistic callbacks fire at broadcast — the receipt can take
         // seconds; the UI should never block on it.
         params.onHashed?.(hash);
         const receipt = await getPublicClient().waitForTransactionReceipt({ hash });
         if (receipt.status !== "success") {
+          if (reservation) { try { await spendingRequest(reservation.token, reservation.wallet, { action: "release", id: reservation.id }); } catch { /* Keep spend counted if verification is unavailable. */ } }
           throw new Error(
             `${params.label ?? "Transaction"} reverted on-chain (tx ${hash}).`
           );
@@ -69,10 +88,8 @@ export function useContractWrite() {
         setPending(false);
       }
     },
-    // `ready` is intentionally not a dependency: it only guards the entry
-    // point, and including it would recreate the callback every time the
-    // wallet readiness flag flips.
-    [sendSponsoredTx]
+    // Readiness and account changes must refresh the write guard.
+    [sendSponsoredTx, reserveStake, ready]
   );
 
   /**
@@ -109,10 +126,13 @@ export function useContractWrite() {
             args: c.args as never[],
           }),
         }));
+        const reservation = await reserveStake(calls);
         const hash = await sendBatchedTx(encoded);
+        if (reservation) { try { await spendingRequest(reservation.token, reservation.wallet, { action: "broadcast", id: reservation.id, tx: hash }); } catch { /* Keep the reserved spend. */ } }
         opts?.onHashed?.(hash);
         const receipt = await getPublicClient().waitForTransactionReceipt({ hash });
         if (receipt.status !== "success") {
+          if (reservation) { try { await spendingRequest(reservation.token, reservation.wallet, { action: "release", id: reservation.id }); } catch { /* Keep spend counted if verification is unavailable. */ } }
           throw new Error(
             `${opts?.label ?? "Transaction"} reverted on-chain (tx ${hash}).`
           );
@@ -126,7 +146,7 @@ export function useContractWrite() {
         setPending(false);
       }
     },
-    [sendBatchedTx]
+    [sendBatchedTx, reserveStake, ready]
   );
 
   return { write, writeBatch, pending, status: pending ? "pending" : error ? "error" : "idle", error, clearError: () => setError(null), ready };

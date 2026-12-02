@@ -10,7 +10,7 @@ import { cn } from "../lib/cn";
 
 export function LoadingState({ label = "Loading…" }: { label?: string }) {
   return (
-    <div className="flex items-center justify-center gap-2.5 py-12 text-sm text-zinc-500 dark:text-zinc-400">
+    <div role="status" aria-live="polite" className="flex items-center justify-center gap-2.5 py-12 text-sm text-zinc-500 dark:text-zinc-400">
       <Loader2 className="h-5 w-5 animate-spin text-[#2E7CF6]" />
       <span className="font-medium">{label}</span>
     </div>
@@ -111,13 +111,13 @@ export function ErrorState({
   onRetry?: () => void;
 }) {
   return (
-    <div className="glass flex flex-col items-center gap-3 rounded-2xl border-red-500/25! px-6 py-10 text-center">
+    <div role="alert" className="glass flex flex-col items-center gap-3 rounded-2xl border-red-500/25! px-6 py-10 text-center">
       <TriangleAlert className="h-8 w-8 text-red-500 dark:text-red-400" />
       <p className="text-sm text-red-600 dark:text-red-200">{message}</p>
       {onRetry && (
         <button
           onClick={onRetry}
-          className="rounded-xl border border-red-500/30 px-4 py-1.5 text-sm font-semibold text-red-600 transition-all hover:bg-red-500/10 active:scale-95 dark:text-red-200"
+          className="btn-secondary min-h-12"
         >
           Try again
         </button>

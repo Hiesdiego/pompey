@@ -30,6 +30,8 @@
 
 "use client";
 
+import { InfoDisclosure } from "./InfoDisclosure";
+
 export const STOCK_SCORING_COPY = {
   headline: "How stock matches are scored",
   goalRule: "Goals come from a band table, not a fixed rate. A move under 0.10% scores 0; 0.10% scores 1 goal, 0.25% scores 2, 0.75% scores 3, 1.50% scores 4, 3.00% scores 5, and 6.00% scores 6.",
@@ -76,13 +78,7 @@ const EXAMPLES: { title: string; body: string }[] = [
 
 export function StockScoringExplainer({ compact = false }: { compact?: boolean }) {
   return (
-    <section
-      aria-label="How stock matches are scored"
-      className="glass rounded-2xl p-5"
-    >
-      <h3 className="mb-3 font-display text-sm font-bold uppercase tracking-widest text-zinc-900 dark:text-white">
-        {STOCK_SCORING_COPY.headline}
-      </h3>
+    <InfoDisclosure title="How stock scoring works">
       <ul className="space-y-2 text-sm text-zinc-600 dark:text-zinc-300">
         <li>
           <span className="font-semibold text-zinc-900 dark:text-white">Goal: </span>
@@ -133,6 +129,6 @@ export function StockScoringExplainer({ compact = false }: { compact?: boolean }
       <p className="mt-4 text-xs text-zinc-500 dark:text-zinc-400">
         Crypto scoring is different: a fixed 1 goal = 0.5% there. Stocks move less in 1 hour, so the stock scale starts finer and compresses as moves grow.
       </p>
-    </section>
+    </InfoDisclosure>
   );
 }

@@ -22,15 +22,16 @@ import { useOpenClaimCount } from "../hooks/useOpenClaimCount";
 import { useTheme } from "./ThemeProvider";
 import { formatTick } from "../lib/format";
 import { cn } from "../lib/cn";
+import { CampaignBanner } from "./CampaignBanner";
 
 const NAV = [
+  { href: "/claims", label: "Claims" },
   { href: "/", label: "Home" },
   { href: "/fixtures", label: "Fixtures" },
   { href: "/stocks", label: "Stocks" },
   { href: "/standings", label: "Standings" },
   { href: "/markets", label: "Markets" },
   { href: "/watchlist", label: "Watchlist" },
-  { href: "/claims", label: "Claims" },
   { href: "https://docs.tickrbase.top", label: "Docs" },
 ];
 
@@ -52,7 +53,7 @@ function ThemeToggle({ inMenu = false }: { inMenu?: boolean }) {
       className={cn(
         inMenu
           ? "flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition-colors hover:bg-black/5 dark:hover:bg-white/5"
-          : "flex h-9 w-9 items-center justify-center rounded-xl border transition-all active:scale-95",
+          : "btn-secondary flex h-11 w-11 items-center justify-center !px-0",
         inMenu
           ? "text-zinc-700 dark:text-zinc-200"
           : "border-black/10 bg-white/60 text-zinc-600 hover:border-[#2E7CF6]/50 hover:text-[#2E7CF6] dark:border-white/10 dark:bg-white/5 dark:text-zinc-400 dark:hover:border-[#2E7CF6]/50 dark:hover:text-[#4B93FF]"
@@ -198,7 +199,7 @@ function WalletAddressButton() {
       <button
         onClick={() => setOpen((value) => !value)}
         className={cn(
-          "flex max-w-44 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-semibold transition-colors",
+          "btn-secondary flex max-w-44 items-center gap-1.5",
           "border-black/10 bg-white/50 text-zinc-700 hover:border-[#2E7CF6]/40 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200"
         )}
         title="Account menu"
@@ -232,6 +233,7 @@ function WalletAddressButton() {
                 <UserRound className="h-4 w-4 text-[#2E7CF6]" /> View profile
               </Link>
             )}
+            <Link href="/settings" onClick={() => setOpen(false)} className="btn-secondary mt-2 flex w-full justify-center">Spending controls</Link>
             <div className="my-2 border-t border-black/5 dark:border-white/10 md:hidden" />
             <div className="space-y-1 md:hidden">
               <FaucetButton inMenu />
@@ -261,6 +263,7 @@ export function Header() {
 
   return (
     <header className="glass-strong sticky top-0 z-40 !border-x-0 !border-t-0">
+      <CampaignBanner />
       <div className="mx-auto flex h-16 min-w-0 max-w-6xl items-center justify-between gap-3 px-4">
         <div className="flex min-w-0 items-center gap-3 md:gap-6">
           <Link href="/" aria-label="TICKR home" className="group flex shrink-0 items-center gap-2">
@@ -285,13 +288,14 @@ export function Header() {
               BETA
             </span>
           </Link>
-          <nav className="hidden items-center gap-1 md:flex">
+          <nav className="hidden items-center gap-0.5 xl:flex">
             {NAV.map((n) => (
               <Link
                 key={n.href}
                 href={n.href}
                 className={cn(
-                  "rounded-xl px-3 py-1.5 text-sm font-medium transition-all",
+                  "rounded-xl px-2.5 py-2.5 text-sm font-medium transition-all",
+                  n.href === "/claims" && "!bg-[#2E7CF6] !text-white font-bold",
                   pathname === n.href
                     ? "bg-[#2E7CF6]/12 text-[#1D4ED8] dark:bg-[#2E7CF6]/15 dark:text-[#7db3ff]"
                     : "text-zinc-500 hover:bg-black/5 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-zinc-100"
@@ -337,14 +341,15 @@ export function Header() {
         </div>
       </div>
       <nav aria-label="Quick navigation" className="mx-auto flex min-w-0 max-w-6xl items-center gap-2 overflow-x-auto overscroll-x-contain border-t border-black/5 px-4 py-2.5 dark:border-white/5">
-        {[...QUICK_NAV, { href: "/standings", label: "League", pink: false }, ...NAV.filter((n) => !["/", "/markets", "/fixtures", "/standings", "/stocks"].includes(n.href)).map((n) => ({ ...n, pink: false }))].map((n) => (
+        {[{ href: "/claims", label: "Claims", pink: false }, ...NAV.filter((n) => ["/", "/fixtures", "/markets"].includes(n.href)).map((n) => ({ ...n, pink: false })), ...QUICK_NAV, { href: "/standings", label: "League", pink: false }, ...NAV.filter((n) => !["/", "/markets", "/fixtures", "/standings", "/stocks", "/claims"].includes(n.href)).map((n) => ({ ...n, pink: false }))].map((n) => (
           <Link
             key={n.href}
             href={n.href}
             className={cn(
-              "shrink-0 whitespace-nowrap rounded-xl border px-3 py-1.5 text-sm font-semibold transition-colors",
+              "shrink-0 whitespace-nowrap rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors",
+              n.href === "/claims" && "!bg-[#2E7CF6] !text-white font-bold",
               n.pink ? "border-pink-500/25 bg-pink-500/10 text-pink-600 hover:bg-pink-500/20 dark:text-pink-400" : "border-black/5 bg-black/[.025] hover:bg-black/5 dark:border-white/10 dark:bg-white/[.025] dark:hover:bg-white/10",
-              !QUICK_NAV.some((item) => item.href === n.href) && "md:hidden",
+              n.href !== "/claims" && !QUICK_NAV.some((item) => item.href === n.href) && "xl:hidden",
               n.pink ? "" : pathname === n.href
                 ? "bg-[#2E7CF6]/12 text-[#1D4ED8] dark:bg-[#2E7CF6]/15 dark:text-[#7db3ff]"
                 : "text-zinc-500 dark:text-zinc-400"

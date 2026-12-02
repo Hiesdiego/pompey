@@ -6,10 +6,10 @@ import { docs, getDoc } from "../../lib/content";
 
 const docsUrl = (process.env.NEXT_PUBLIC_DOCS_URL || "https://docs.tickrbase.top").replace(/\/$/, "");
 
-export function generateStaticParams() { return docs.map(d => ({ slug: d.slug })); }
+export function generateStaticParams() { return docs.map(d => ({ slug: d.slug.split("/") })); }
 
-export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
-  const doc = getDoc((await params).slug);
+export async function generateMetadata({ params }: { params: Promise<{ slug: string[] }> }): Promise<Metadata> {
+  const doc = getDoc((await params).slug.join("/"));
   if (!doc) return {};
   const title = `${doc.title} | Tickr Docs`;
   const url = `${docsUrl}/${doc.slug}`;
@@ -24,8 +24,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   };
 }
 
-export default async function DocPage({ params }: { params: Promise<{ slug: string }> }) {
-  const doc = getDoc((await params).slug);
+export default async function DocPage({ params }: { params: Promise<{ slug: string[] }> }) {
+  const doc = getDoc((await params).slug.join("/"));
   if (!doc) notFound();
   const index = docs.findIndex(d => d.slug === doc.slug);
   const structuredData = {

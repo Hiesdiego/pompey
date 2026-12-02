@@ -1,5 +1,6 @@
 "use client";
 
+import { CryptoTargetCard } from "./CryptoTargetCard";
 import { useState } from "react";
 import Link from "next/link";
 import { Trophy, Clock, ArrowUpRight } from "lucide-react";
@@ -33,6 +34,7 @@ export interface MarketSummary {
   totalStaked: bigint;
   state: number;
   winnerBitmap: bigint;
+  payoutPerShare?: bigint;
   params: `0x${string}`;
   outcomeTotals: bigint[];
   lastStakeAt: number;
@@ -231,6 +233,8 @@ export function MarketCard({
     total,
     teamId: outcomeTeamId(market, index, fixtures),
   }));
+
+  if (market.templateId === TEMPLATES.TARGET) return <CryptoTargetCard market={market} teams={teams} feesBps={effectiveFeesBps} quoteAsOf={quoteAsOf} />;
 
   return (
     <div className="group relative flex h-full flex-col">

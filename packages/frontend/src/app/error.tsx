@@ -49,7 +49,7 @@ export default function GlobalError({
           </button>
           <a
             href="/"
-            className="rounded-xl border border-zinc-200 px-6 py-3 text-sm font-semibold text-zinc-600 transition-colors hover:border-[#2e7cf6]/50 hover:text-zinc-900 dark:border-white/10 dark:text-zinc-300 dark:hover:text-white"
+            className="btn-secondary"
           >
             Back home
           </a>

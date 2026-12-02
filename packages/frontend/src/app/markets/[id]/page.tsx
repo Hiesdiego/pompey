@@ -40,8 +40,7 @@ import { decodeAbiParameters, parseAbiParameters } from "viem";
 import { priceTargetQuestion } from "../../../lib/priceTargetQuestion";
 import { formatUtcDateTime, formatUtcTime } from "../../../lib/utcTime";
 import { ShareButtons } from "../../../components/ShareButtons";
-import { StakeDialog } from "../../../components/StakeDialog";
-import { CONFIRM_THRESHOLD_TICK, LargeStakeConfirm } from "../../../components/LargeStakeConfirm";
+import { QuickStakeSheet } from "../../../components/QuickStake";
 import { getPublicClient } from "../../../hooks/usePublicClient";
 import { useTickr } from "../../../hooks/useTickr";
 import { useTeams } from "../../../hooks/useTeams";
@@ -77,6 +76,10 @@ import { WatchButton } from "../../../components/WatchButton";
 import { marketOdds, formatMarketOdds, isHighPayout } from "../../../lib/marketOdds";
 import { useMarketFees } from "../../../lib/query/useMarketFees";
 import { SimilarMarkets } from "../../../components/SimilarMarkets";
+import { MatchResearch } from "../../../components/MatchResearch";
+import { InfoDisclosure } from "../../../components/InfoDisclosure";
+import { decodeTargetTerms } from "../../../lib/targetMarket";
+import { PriceTargetDetail } from "../../../components/PriceTargetDetail";
 import { StockMarketDetailPanel } from "../../../components/StockMarketDetailPanel";
 import { isStockMarketRoute } from "../../../lib/stockMarketContracts";
 
@@ -274,19 +277,6 @@ function describeMarket(
  * Winners share post-fee stakes plus 100% of the seed.
  * Display-only estimate — the real payout is computed on-chain at settlement.
  */
-function potentialWin(
-  amountTick: number,
-  outcomeIdx: number,
-  outcomeTotals: bigint[],
-  totalStaked: bigint,
-  seedAmount: bigint,
-  feesBps: readonly [number, number, number] | null
-): { win: number; multiple: number } {
-  if (amountTick <= 0 || !feesBps) return { win: 0, multiple: 0 };
-  const quote = marketOdds({ stake: BigInt(Math.round(amountTick * 1e18)), sideStaked: outcomeTotals[outcomeIdx] ?? 0n, totalStaked, seed: seedAmount, feesBps });
-  return quote ? { win: Number(quote.payout) / 1e18, multiple: quote.multiplier } : { win: 0, multiple: 0 };
-}
-
 function StatePill({
   market,
   bettingOpen,
@@ -352,7 +342,7 @@ function CryptoMarketDetailPage({ routeKey }: { routeKey: string }) {
   const { playerAddress: address } = useTickr();
   const publicClient = getPublicClient();
   const { teams } = useTeams();
-  const { write, writeBatch, status } = useContractWrite();
+  const { write, status } = useContractWrite();
   const { balance } = useTickBalance(address ?? null);
 
   const { market: summary, isLoading: marketLoading, error: marketError, dataUpdatedAt: marketUpdatedAt } = useMarket(routeKey);
@@ -372,9 +362,9 @@ function CryptoMarketDetailPage({ routeKey }: { routeKey: string }) {
   const [alreadyClaimed, setAlreadyClaimed] = useState(false);
   const [fixtures, setFixtures] = useState<Map<string, ApiFixture>>(new Map());
   const [stakeSel, setStakeSel] = useState<number | null>(null);
-  const [stakeAmount, setStakeAmount] = useState("");
   const [showAllOutcomes, setShowAllOutcomes] = useState(false);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => { setUserStakes(null); setAlreadyClaimed(false); setStakeSel(null); }, [address, routeKey]);
   useEffect(() => {
     const timer = window.setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
     return () => window.clearInterval(timer);
@@ -445,65 +435,6 @@ function CryptoMarketDetailPage({ routeKey }: { routeKey: string }) {
   const highPayoutIndex = market && bettingOpen ? projectedOdds.reduce<number | null>((best, odds, index) => isHighPayout(odds, market.totalStaked, referenceStake, outcomeTotals?.[index] ?? 0n) && (best === null || odds! > (projectedOdds[best] ?? 0)) ? index : best, null) : null;
   const featuredIndex = highPayoutIndex ?? leadingIndex;
 
-  async function handleStake() {
-    if (!market || !address || !publicClient || stakeSel === null) return;
-    const amount = Number(stakeAmount);
-    if (!amount || amount < FACTORY_MIN_STAKE_TICK) return;
-    const amountWei = BigInt(Math.round(amount * 1e18));
-    const label = outcomeLabels[stakeSel] ?? `Outcome ${stakeSel}`;
-    try {
-      const allowance = (await publicClient.readContract({
-        address: CONTRACTS.tickToken as `0x${string}`,
-        abi: TICK_TOKEN_ABI,
-        functionName: "allowance",
-        args: [address, factoryAddress],
-      })) as bigint;
-      // Improvement B — approval buffer (max amount × 10, 10k TICK): future
-      // stakes skip the approve. approve+stake go in ONE batched userOp on
-      // smart wallets; sequential sponsored txs on embedded wallets.
-      const calls = [];
-      if (allowance < amountWei) {
-        const floor = BigInt(10_000) * 10n ** 18n;
-        const scaled = amountWei * 10n;
-        const buffer = scaled > floor ? scaled : floor;
-        calls.push({
-          address: CONTRACTS.tickToken as `0x${string}`,
-          abi: TICK_TOKEN_ABI,
-          functionName: "approve",
-          args: [factoryAddress, buffer],
-          label: "TICK approval",
-        });
-      }
-      calls.push({
-        address: factoryAddress,
-        abi: MARKET_FACTORY_ABI,
-        functionName: "stake",
-        args: [id, BigInt(stakeSel), amountWei],
-        label: "Stake",
-      });
-      await writeBatch(calls, {
-        label: "Stake",
-        onHashed: (hash) => {
-          // Optimistic: toast + close the modal at broadcast — the receipt
-          // is awaited in the background and queries reconcile on landing.
-          toast.success("Stake submitted ⚡", {
-            detail: `${amount.toLocaleString()} TICK on ${label}`,
-            link: `https://sepolia.basescan.org/tx/${hash}`,
-          });
-          setStakeAmount("");
-          setStakeSel(null);
-        },
-      });
-      void queryClient.invalidateQueries({ queryKey: qks.market(routeKey) });
-      void queryClient.invalidateQueries({ queryKey: qks.balance(address.toLowerCase()) });
-    } catch (err) {
-      toast.error(
-        "Stake failed",
-        err instanceof Error ? err.message : String(err)
-      );
-    }
-  }
-
   async function handleResolve() {
     await write({
       address: factoryAddress,
@@ -567,6 +498,23 @@ function CryptoMarketDetailPage({ routeKey }: { routeKey: string }) {
     );
   }
 
+  if (market.templateId === TEMPLATES.TARGET) {
+    const teamId = outcomeTeamId(market, 0) ?? -1;
+    const symbol = teamSymbol(teams ?? [], teamId);
+    return <PriceTargetDetail market={{ id, marketKey: routeKey, factoryAddress,
+      question: describeMarket(market, teams ?? [], fixtures), symbol, target: decodeTargetTerms(market.params)?.target ?? 0, above: decodeTargetTerms(market.params)?.above ?? true, name: teamName(teams ?? [], teamId),
+      bettingCloseTime: Number(market.bettingCloseTime), endTime: Number(market.endTime),
+      totalStaked: market.totalStaked, seedAmount: market.seedAmount, outcomeTotals,
+      state: market.state, winnerBitmap: market.winnerBitmap, payoutPerShare: market.payoutPerShare, league: "crypto",
+    }} asset={<TeamBadge teamId={teamId} size={44} showName={false} />} feesBps={feesBps}
+      stakes={address ? userStakes : []} claimed={alreadyClaimed} busy={status === "pending"}
+      onClaim={() => void handleClaim().then(() => setAlreadyClaimed(true)).catch((e) => toast.error("Claim failed", String(e)))}
+      rules={<p>Yes wins when the oracle checkpoint price at the target time is at or above the target for an above market, or at or below for a below market. Equality is included in both directions. Settlement uses the recorded oracle price.</p>}
+      settlementActions={<div className="flex flex-wrap gap-3">{resolvable && <button className="btn-secondary" disabled={status === "pending"} onClick={() => void handleResolve().catch((e) => toast.error("Resolution failed", String(e)))}>Resolve market</button>}{canInitiateVoid && <button className="btn-secondary" disabled={status === "pending"} onClick={() => void handleInitiateVoid().catch((e) => toast.error("Void failed", String(e)))}>Begin void challenge</button>}{canFinalizeVoid && <button className="btn-secondary" disabled={status === "pending"} onClick={() => void handleFinalizeVoid().catch((e) => toast.error("Void failed", String(e)))}>Finalize void</button>}{voidChallengeActive && !canFinalizeVoid && <p className="text-sm text-zinc-500">Void challenge ends <Countdown target={voidFinalizeAt * 1000} /></p>}</div>}>
+      <MatchResearch league="crypto" symbols={[symbol]} />
+      {market.state !== 0 && <InfoDisclosure title="Settlement replay"><TargetSettlementReplay marketId={routeKey} params={market.params} symbol={symbol} state={market.state} winnerBitmap={market.winnerBitmap} payoutPerShare={market.payoutPerShare} userStakes={userStakes} /></InfoDisclosure>}
+    </PriceTargetDetail>;
+  }
   const busy = status === "pending";
   const style = TEMPLATE_STYLE[market.templateId] ?? TEMPLATE_STYLE[TEMPLATES.TOP_GAINER];
   const Icon = style.icon;
@@ -765,26 +713,9 @@ function CryptoMarketDetailPage({ routeKey }: { routeKey: string }) {
       <SimilarMarkets currentId={id} factoryAddress={factoryAddress} templateId={market.templateId} currentParams={market.params} teams={teams ?? []} fixtures={fixtures} />
 
       {/* ── Stake modal ── */}
-      <StakeModal
-        market={market}
-        feesBps={feesBps}
-        outcomeTotals={outcomeTotals}
-        outcomeLabels={outcomeLabels}
-        teams={teams ?? []}
-        fixtures={fixtures}
-        outcome={stakeSel}
-        amount={stakeAmount}
-        onAmountChange={setStakeAmount}
-        balance={balance}
-        address={address ?? null}
-        bettingOpen={bettingOpen}
-        busy={busy}
-        onClose={() => {
-          setStakeSel(null);
-          setStakeAmount("");
-        }}
-        onConfirm={handleStake}
-      />
+      <QuickStakeSheet key={`${routeKey}:${stakeSel ?? "none"}`} marketId={market.id} marketKey={routeKey} factoryAddress={factoryAddress}
+        question={question} outcome={stakeSel === null ? null : { index: stakeSel, label: outcomeLabels[stakeSel] ?? `Outcome ${stakeSel + 1}`, total: outcomeTotals[stakeSel] ?? 0n, share: stakedTotal > 0n ? Number((outcomeTotals[stakeSel] ?? 0n) * 10_000n / stakedTotal) / 100 : 0, teamId: outcomeTeamId(market, stakeSel, fixtures), odds: projectedOdds[stakeSel] }}
+        outcomeTotals={outcomeTotals} totalStaked={market.totalStaked} seedAmount={market.seedAmount} feesBps={feesBps} onClose={() => setStakeSel(null)} />
 
       {/* ── Sticky mobile stake bar ── */}
       {/* Desktop keeps the in-flow sticky sidebar CTA; on mobile this fixed
@@ -1083,193 +1014,6 @@ function PositionPanel({
 
 // ── stake modal ─────────────────────────────────────────────────────
 
-const QUICK_AMOUNTS = [25, 100, 250, 1000];
-
-/** Shared chip styling for the quick-amount row. */
-function quickChipClass(active: boolean): string {
-  return cn(
-    "flex-1 rounded-lg border py-1 text-sm font-extrabold transition-all active:scale-95",
-    active
-      ? "border-[#2E7CF6] bg-[#2E7CF6]/10 text-[#2E7CF6]"
-      : "border-black/10 text-zinc-600 hover:border-black/25 dark:border-white/10 dark:text-zinc-300 dark:hover:border-white/25"
-  );
-}
-
-function StakeModal({
-  market,
-  feesBps,
-  outcomeTotals,
-  outcomeLabels,
-  teams,
-  fixtures,
-  outcome,
-  amount,
-  onAmountChange,
-  balance,
-  address,
-  bettingOpen,
-  busy,
-  onClose,
-  onConfirm,
-}: {
-  market: MarketDetail;
-  feesBps: readonly [number, number, number] | null;
-  outcomeTotals: bigint[];
-  outcomeLabels: string[];
-  teams: TeamRef[];
-  fixtures: Map<string, ApiFixture>;
-  outcome: number | null;
-  amount: string;
-  onAmountChange: (a: string) => void;
-  balance: bigint | null;
-  address: string | null;
-  bettingOpen: boolean;
-  busy: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const [confirming, setConfirming] = useState(false);
-  if (outcome === null) return null;
-
-  const amountNum = Number(amount) || 0;
-  const { win, multiple } = potentialWin(amountNum, outcome, outcomeTotals, market.totalStaked, market.seedAmount, feesBps);
-  const valid = feesBps !== null && amountNum >= FACTORY_MIN_STAKE_TICK && (balance === null || BigInt(Math.round(amountNum * 1e18)) <= balance);
-  const label = outcomeLabels[outcome] ?? `Outcome ${outcome}`;
-  const balanceTick = balance !== null ? Number(balance) / 1e18 : 0;
-  const question = describeMarket(market, teams, fixtures);
-
-  const selectedTeamId = outcomeTeamId(market, outcome, fixtures);
-
-  return (
-    <StakeDialog title={`Stake on ${question}`} size="lg" onClose={onClose}>
-        <button
-          onClick={onClose}
-          className="absolute right-4 top-4 rounded-full p-1.5 text-zinc-500 transition-colors hover:bg-black/5 hover:text-zinc-800 dark:hover:bg-white/10 dark:hover:text-zinc-200"
-          aria-label="Close"
-        >
-          <X className="h-5 w-5" />
-        </button>
-
-        {confirming ? (
-          <LargeStakeConfirm
-            amount={amountNum.toLocaleString()}
-            outcome={label}
-            busy={busy}
-            onBack={() => setConfirming(false)}
-            onConfirm={() => { if (valid && bettingOpen && address && !busy) onConfirm(); }}
-          />
-        ) : (
-          <>
-
-        <div className="pr-8">
-          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500 dark:text-zinc-400">You're predicting</div>
-          <div className="mt-1 font-display text-base font-extrabold leading-snug text-zinc-900 dark:text-white sm:text-lg">
-            {question}
-          </div>
-        </div>
-
-        {!bettingOpen ? (
-          <p className="mt-6 rounded-xl bg-amber-500/[.07] px-4 py-3 text-sm text-amber-600 dark:text-amber-400">
-            Betting is closed for this market.
-          </p>
-        ) : !address ? (
-          <p className="mt-6 rounded-xl bg-amber-500/[.07] px-4 py-3 text-sm text-amber-600 dark:text-amber-400">
-            Connect your wallet to stake on this market.
-          </p>
-        ) : (
-          <>
-            <div className="mt-3 flex items-center justify-between rounded-xl border border-[#2E7CF6]/30 bg-[#2E7CF6]/10 px-3 py-2.5">
-              <div className="flex min-w-0 items-center gap-3">
-                {selectedTeamId !== null && <TeamBadge teamId={selectedTeamId} size={34} showName={false} />}
-                <div className="min-w-0"><div className="truncate font-display text-base font-extrabold">{label}</div><div className="text-xs text-zinc-500 dark:text-white/50">Projected payout odds</div></div>
-              </div>
-              <div className="ml-3 font-display text-2xl font-black tabular-nums text-[#1D4ED8] dark:text-[#75aaff]">{formatMarketOdds(multiple > 0 ? multiple : null)}</div>
-            </div>
-            <button onClick={onClose} className="mt-1 text-xs font-bold text-[#1D4ED8] hover:underline dark:text-[#75aaff]">Choose a different outcome</button>
-            {!feesBps && <p className="mt-2 text-xs font-semibold text-amber-600 dark:text-amber-300">Fetching current market fees before staking…</p>}
-
-            <div className="mt-3">
-              <div className="mb-2 flex items-center justify-between">
-                <label className="text-xs font-bold uppercase tracking-wider text-zinc-500">Amount</label>
-              </div>
-              <div className="flex items-center rounded-xl border border-black/10 bg-black/[.03] px-3 py-1.5 focus-within:border-[#2E7CF6]/60 dark:border-white/10 dark:bg-white/[.04]">
-                <input
-                  type="number"
-                  min={0}
-                  value={amount}
-                  onChange={(e) => onAmountChange(e.target.value)}
-                  placeholder="0"
-                  className="w-full bg-transparent font-display text-2xl font-black tabular-nums text-zinc-900 outline-none placeholder:text-zinc-300 dark:text-white dark:placeholder:text-white/25"
-                />
-                <span className="ml-2 shrink-0 font-display text-sm font-extrabold text-zinc-500 dark:text-zinc-400">TICK</span>
-              </div>
-              <div className="mt-2 flex gap-2">
-                {QUICK_AMOUNTS.map((q) => (
-                  <button
-                    key={q}
-                    onClick={() => onAmountChange(String(q))}
-                    className={quickChipClass(amountNum === q)}
-                  >
-                    {q >= 1000 ? `${q / 1000}K` : q}
-                  </button>
-                ))}
-                <button
-                  onClick={() => onAmountChange(String(Math.floor(balanceTick)))}
-                  disabled={balanceTick <= 0}
-                  title={balanceTick <= 0 ? "No TICK balance" : "Stake your full balance"}
-                  className={cn(quickChipClass(amountNum > 0 && amountNum === Math.floor(balanceTick)), "disabled:opacity-40")}
-                >
-                  MAX
-                </button>
-              </div>
-              <div className="mt-2 flex justify-between text-xs text-zinc-500 dark:text-white/45">
-                <span>Balance {balance !== null ? formatTick(balance) : "…"} TICK</span>
-                <span>Minimum {FACTORY_MIN_STAKE_TICK} TICK</span>
-              </div>
-            </div>
-
-            {/* Potential win */}
-            <div className="mt-3 overflow-hidden rounded-xl border border-black/10 bg-black/[.025] p-3 dark:border-white/10 dark:bg-white/[.04]">
-              <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500 dark:text-zinc-400">
-                Potential win <span className="normal-case tracking-normal">— if {label} wins</span>
-              </div>
-              <div className="mt-0.5 font-display text-3xl font-black tabular-nums text-zinc-900 dark:text-white">
-                {win > 0 ? formatTick(BigInt(Math.round(win * 1e18))) : "—"}
-                <span className="ml-1 text-base font-extrabold text-zinc-500">TICK</span>
-              </div>
-              {win > 0 && (
-                <div className="mt-1 text-sm font-extrabold text-emerald-500">
-                  {multiple >= 1 ? "+" : ""}{((multiple - 1) * 100).toFixed(0)}% · {formatMarketOdds(multiple)} your stake
-                </div>
-              )}
-              <p className="mt-2 text-[11px] text-zinc-500">Includes your stake, the seed and current contract fees. Final odds may move; tied winning outcomes share the pool.</p>
-            </div>
-
-              <button
-              onClick={() => {
-                if (amountNum >= CONFIRM_THRESHOLD_TICK) setConfirming(true);
-                else onConfirm();
-              }}
-              disabled={busy || !valid || amountNum <= 0}
-              className="gradient-cta mt-3 w-full rounded-xl py-3 font-display text-base font-extrabold text-white shadow-[0_0_20px_rgba(46,124,246,0.35)] transition-all hover:shadow-[0_0_30px_rgba(46,124,246,0.5)] active:scale-[0.98] disabled:opacity-40 disabled:shadow-none"
-            >
-              {busy ? "Confirm in wallet…" : `Stake ${amountNum || 0} TICK on ${label}`}
-            </button>
-            {amount !== "" && amountNum < FACTORY_MIN_STAKE_TICK && (
-              <p className="mt-2 text-center text-xs font-bold text-red-500">
-                Minimum stake is {FACTORY_MIN_STAKE_TICK} TICK.
-              </p>
-            )}
-          </>
-        )}
-          </>
-        )}
-    </StakeDialog>
-  );
-}
-
-// ── how this resolves ───────────────────────────────────────────────
-
 function HowThisResolves({ market, teams }: { market: MarketDetail; teams: TeamRef[] }) {
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
@@ -1335,7 +1079,7 @@ function HowThisResolves({ market, teams }: { market: MarketDetail; teams: TeamR
   }, [market]);
 
   return (
-    <div className="glass mb-6 rounded-2xl p-6 lg:mb-0">
+    <InfoDisclosure title="Settlement rules & oracle data" className="mb-6 lg:mb-0">
       <h2 className="mb-3 flex items-center gap-2 font-display text-lg font-extrabold">
         <Info className="h-4 w-4 text-[#2E7CF6]" />
         How this resolves
@@ -1410,6 +1154,6 @@ function HowThisResolves({ market, teams }: { market: MarketDetail; teams: TeamR
           </div>
         )}
       </div>
-    </div>
+    </InfoDisclosure>
   );
 }

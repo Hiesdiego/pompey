@@ -154,6 +154,13 @@ function serializeStockFixture(f: StockFixtureView, opts: SerializeStockFixtureO
 export function buildStockRouter(deps: StockApiDeps): Router {
   const router = Router();
   router.use(stockRateLimit());
+  router.get("/api/stocks/price-history/:symbol", (req, res) => {
+    const symbol = String(req.params.symbol).toUpperCase();
+    const team = STOCK_TEAMS.find((t) => t.tokenSymbol.toUpperCase() === symbol || t.ticker === symbol);
+    if (!team) { res.status(404).json({ error: "Unknown stock" }); return; }
+    cache(res, 30);
+    res.json(deps.navPoller.getHistory(team.teamId));
+  });
 
   router.get("/api/stocks/teams", (_req: Request, res: Response) => {
     cache(res, 3600);

@@ -81,7 +81,7 @@ export function StakeDialog({
       <div
         ref={panelRef}
         className={cn(
-          "stake-dialog-panel relative z-10 max-h-[92dvh] w-full overflow-y-auto overscroll-contain rounded-t-[1.75rem] border border-black/10 bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-zinc-900 shadow-[0_28px_100px_rgba(0,0,0,.45)] dark:border-white/10 dark:bg-[#101722] dark:text-white sm:max-h-[88dvh] sm:rounded-[1.5rem] sm:p-6",
+          "stake-panel stake-dialog-panel relative z-10 max-h-[92dvh] w-full overflow-y-auto overscroll-contain rounded-t-[1.75rem] border border-black/10 bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-zinc-900 shadow-[0_28px_100px_rgba(0,0,0,.45)] dark:border-white/10 dark:bg-[#101722] dark:text-white sm:max-h-[88dvh] sm:rounded-[1.5rem] sm:p-6",
           size === "lg" ? "sm:max-w-lg" : "sm:max-w-md"
         )}
       >

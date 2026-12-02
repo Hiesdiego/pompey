@@ -1,5 +1,6 @@
 "use client";
 
+import { InfoDisclosure } from "./InfoDisclosure";
 import { ExternalLink, Flag, ShieldCheck } from "lucide-react";
 import { formatUtcDateTime } from "../lib/utcTime";
 import type { SettlementLeague } from "./ExceptionalOutcomeRules";
@@ -45,7 +46,7 @@ export function SettlementTransparency({
   ].join("\n");
   const reportHref = `mailto:contact@tickrbase.top?subject=${encodeURIComponent(`Settlement issue: ${league} ${fixtureId}`)}&body=${encodeURIComponent(`${context}\n\nWhat looks wrong?\n\nTransaction hash or other evidence (optional):\n`)}`;
 
-  return <section aria-label="Settlement transparency" className="glass mb-6 rounded-2xl border border-[#2E7CF6]/25 p-5">
+  return <InfoDisclosure title={awaiting && elapsedLabel ? `${title} - ${elapsedLabel}` : title} open={voided || Boolean(forfeit) || Boolean(nobodyBackedWinner)} className="mb-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 className="flex items-center gap-2 font-display text-lg font-bold"><ShieldCheck className="h-5 w-5 shrink-0 text-[#2E7CF6]" />{title}</h2>
       <span className="text-sm text-zinc-500 dark:text-zinc-400">{chainName} · {seasonId ? `Season ${seasonId} · ` : ""}{league === "memes" ? "Clash" : "Fixture"} {fixtureId}</span>
@@ -68,5 +69,5 @@ export function SettlementTransparency({
       <a href={reportHref} className="inline-flex items-center gap-1 hover:underline"><Flag className="h-4 w-4" />Report a settlement issue</a>
     </div>
     <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">Opens an email to contact@tickrbase.top with this match context. Include what looks wrong and any transaction hash. A report does not pause or reverse settlement.</p>
-  </section>;
+  </InfoDisclosure>;
 }

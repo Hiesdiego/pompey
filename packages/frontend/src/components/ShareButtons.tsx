@@ -64,7 +64,7 @@ export function ShareButtons({
   };
 
   const btn =
-    "flex items-center justify-center rounded-xl border border-black/10 bg-black/[.03] text-zinc-600 transition-all hover:border-[#2E7CF6]/60 hover:text-[#1D4ED8] active:scale-95 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:border-[#2E7CF6]/60 dark:hover:text-[#7db3ff]";
+    "btn-secondary !px-2.5";
 
   if (compact) {
     return (
@@ -75,7 +75,8 @@ export function ShareButtons({
             setOpen((o) => !o);
           }}
           aria-label="Share"
-          className={cn(btn, "h-8 w-8")}
+          aria-expanded={open}
+          className={cn(btn, "h-11 w-11")}
         >
           <Share2 className="h-4 w-4" />
         </button>

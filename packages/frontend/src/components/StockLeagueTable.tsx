@@ -35,6 +35,8 @@
  */
 
 "use client";
+import { WatchButton } from "./WatchButton";
+import { teamWatchKey } from "../lib/watchTargets";
 
 import { useState } from "react";
 import { stockTeamById } from "../lib/stockTeams";
@@ -156,7 +158,7 @@ export function StockLeagueTable({
                   {i + 1}
                 </td>
                 <td className="px-2 py-2.5">
-                  <StockTeamBadge teamId={row.teamId} size={22} />
+                  <span className="inline-flex items-center gap-2"><StockTeamBadge teamId={row.teamId} size={22} /><WatchButton marketId={teamWatchKey("stocks", row.teamId)} label={row.name} compact /></span>
                   {(row.forfeits ?? 0) > 0 && (
                     <span
                       className="ml-2 rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:bg-amber-500/15 dark:text-amber-300"

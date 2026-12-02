@@ -18,6 +18,8 @@
 "use client";
 
 import Link from "next/link";
+import { priceTargetOutcomes } from "../lib/priceTargetOutcomes";
+import type { ReactNode } from "react";
 import { Trophy, Clock, ArrowUpRight } from "lucide-react";
 import {
   STOCK_MARKET_FACTORY_ADDRESS,
@@ -31,7 +33,7 @@ import { Countdown } from "./Countdown";
 import { ShareButtons } from "./ShareButtons";
 import { StockLogo } from "./StockLogo";
 import { formatTick } from "../lib/format";
-import { marketOdds, formatMarketOdds, isHighPayout } from "../lib/marketOdds";
+import { formatMarketOdds, isHighPayout } from "../lib/marketOdds";
 import { useMarketFees } from "../lib/query/useMarketFees";
 import { useState } from "react";
 import { QuickStakeChips, QuickStakeSheet, type QuickStakeOutcome } from "./QuickStake";
@@ -50,6 +52,7 @@ export interface StockMarketCardData {
   totalStaked: bigint;
   state: number;
   winnerBitmap: bigint;
+  payoutPerShare?: bigint;
   outcomeTotals: bigint[];
   tokenAddress: string;
   symbol: string;
@@ -73,6 +76,7 @@ export function stockCardDataFromSummary(s: StockMarketSummary): StockMarketCard
     totalStaked: BigInt(s.totalStaked),
     state: s.state,
     winnerBitmap: BigInt(s.winnerBitmap),
+    payoutPerShare: BigInt(s.payoutPerShare),
     outcomeTotals: s.outcomeTotals.map((t) => BigInt(t)),
     tokenAddress: s.tokenAddress,
     symbol: s.symbol,
@@ -85,15 +89,18 @@ export function stockCardDataFromSummary(s: StockMarketSummary): StockMarketCard
 
 const OUTCOME_LABELS = ["Yes", "No"] as const;
 
-export function StockMarketCard({
+export function PriceTargetCard({
   market,
   feesBps,
-  quoteAsOf,
+  quoteAsOf, asset, questionOverride, variant = "stock-target",
 }: {
   market: StockMarketCardData;
   /** Board-level fees for the stock factory; the card refetches its own when null. */
   feesBps: readonly [number, number, number] | null;
   quoteAsOf: number;
+  asset?: ReactNode;
+  questionOverride?: string;
+  variant?: "stock-target" | "factory";
 }) {
   const [quickPick, setQuickPick] = useState<QuickStakeOutcome | null>(null);
   const { feesBps: factoryFees } = useMarketFees(market.factoryAddress);
@@ -104,7 +111,7 @@ export function StockMarketCard({
   const secondsLeft = Number(market.bettingCloseTime) - nowSec;
   const closingSoon = bettingOpen && secondsLeft < 3600;
   const stakedTotal = market.outcomeTotals.reduce((sum, value) => sum + value, 0n);
-  const question = stockPriceTargetQuestion(
+  const question = questionOverride ?? stockPriceTargetQuestion(
     stockDisplaySymbol(market.symbol),
     market.targetPrice,
     market.above,
@@ -117,14 +124,7 @@ export function StockMarketCard({
       : "bg-zinc-500/10 text-zinc-500";
 
   const ranked = market.outcomeTotals.map((amount, index) => ({ amount, index }));
-  const quickOutcomes: QuickStakeOutcome[] = market.outcomeTotals.map((total, index) => ({
-    index,
-    label: OUTCOME_LABELS[index] ?? `Outcome ${index + 1}`,
-    share: stakedTotal > 0n ? Number((total * 10_000n) / stakedTotal) / 100 : 0,
-    odds: effectiveFeesBps ? marketOdds({ stake: 10n * 10n ** 18n, sideStaked: total, totalStaked: market.totalStaked, seed: market.seedAmount, feesBps: effectiveFeesBps })?.multiplier ?? null : null,
-    total,
-    teamId: null,
-  }));
+  const quickOutcomes: QuickStakeOutcome[] = priceTargetOutcomes(market, bettingOpen, effectiveFeesBps);
 
   return (
     <div className="group relative flex h-full flex-col">
@@ -154,8 +154,8 @@ export function StockMarketCard({
         </h3>
         {/* Stock logo occupies the same target asset slot used by the crypto card. */}
         <div className="relative mt-4 flex items-center gap-3">
-          <StockLogo symbol={market.symbol} iconUrl={market.iconUrl} size={40} />
-          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Target stock</span>
+          {asset ?? <StockLogo symbol={market.symbol} iconUrl={market.iconUrl} size={40} />}
+          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{market.symbol} / {variant === "stock-target" ? "Stock" : "Crypto"}</span>
         </div>
         <div className="relative mt-5 grid grid-cols-1 gap-2.5">
           {ranked.map(({ amount, index }) => {
@@ -163,16 +163,7 @@ export function StockMarketCard({
             const leading =
               index === market.outcomeTotals.reduce((best, value, i, all) => (value > (all[best] ?? 0n) ? i : best), 0) &&
               stakedTotal > 0n;
-            const odds =
-              bettingOpen && effectiveFeesBps
-                ? marketOdds({
-                    stake: 10n * 10n ** 18n,
-                    sideStaked: amount,
-                    totalStaked: market.totalStaked,
-                    seed: market.seedAmount,
-                    feesBps: effectiveFeesBps,
-                  })?.multiplier ?? null
-                : null;
+            const odds = quickOutcomes[index]?.odds ?? null;
             const high = bettingOpen && isHighPayout(odds, market.totalStaked, 10n * 10n ** 18n, amount);
             return (
               <div
@@ -246,9 +237,11 @@ export function StockMarketCard({
         totalStaked={market.totalStaked}
         seedAmount={market.seedAmount}
         feesBps={effectiveFeesBps}
-        variant="stock-target"
+        variant={variant}
         onClose={() => setQuickPick(null)}
       />
     </div>
   );
 }
+
+export function StockMarketCard(props: { market: StockMarketCardData; feesBps: readonly [number, number, number] | null; quoteAsOf: number }) { return <PriceTargetCard {...props} />; }

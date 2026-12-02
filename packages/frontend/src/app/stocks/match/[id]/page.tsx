@@ -1,4 +1,7 @@
 "use client";
+import { MatchResearch } from "../../../../components/MatchResearch";
+import { WatchButton } from "../../../../components/WatchButton";
+import { fixtureWatchKey, teamWatchKey } from "../../../../lib/watchTargets";
 
 import { stockScoreFromSnapshot } from "@tickr/shared/matchScore";
 import { LeagueCommentaryPanel } from "../../../../components/LeagueCommentaryPanel";
@@ -471,6 +474,8 @@ export default function StockMatchPage() {
         settlementUrl={STOCK_CONTRACTS.predictionPool ? `${STOCK_ACTIVE_CHAIN.blockExplorers.default.url}/address/${STOCK_CONTRACTS.predictionPool}` : undefined}
       />
       {(status === "settled" || status === "forfeit") && <StockOracleAuditCard fixture={fixture} snapshot={snapshot} scoreline={auditScoreline} />}
+      <div className="mb-4 flex flex-wrap gap-2"><WatchButton marketId={fixtureWatchKey("stocks", fixture.seasonId, fixture.fixtureId)} label={`${fixture.home.name} vs ${fixture.away.name}`} /><WatchButton marketId={teamWatchKey("stocks", fixture.home.teamId)} label={fixture.home.name} /><WatchButton marketId={teamWatchKey("stocks", fixture.away.teamId)} label={fixture.away.name} /></div>
+      <MatchResearch league="stocks" symbols={[fixture.home.symbol, fixture.away.symbol]} />
       <ExceptionalOutcomeRules league="stocks" />
 
       {(status === "upcoming" || status === "scheduled" || status === "tba") && (

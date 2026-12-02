@@ -26,6 +26,7 @@
  */
 
 "use client";
+import { StakeAmountControl } from "./StakeAmountControl";
 
 import { useEffect, useMemo, useState } from "react";
 import { Loader2, ShieldCheck, X, Zap } from "lucide-react";
@@ -64,7 +65,6 @@ import { StakeDialog } from "./StakeDialog";
 import { CONFIRM_THRESHOLD_TICK, LargeStakeConfirm } from "./LargeStakeConfirm";
 import { STOCK_MARKET_FACTORY_ABI, STOCK_MARKET_FACTORY_ADDRESS, STOCK_FACTORY_MIN_STAKE_TICK } from "../lib/stockMarketContracts";
 
-const QUICK_AMOUNTS = [25, 100, 250, 1000];
 
 /**
  * Stakes at or above this many TICK require an explicit in-app confirm step
@@ -145,7 +145,8 @@ export function QuickStakeSheet({
   /** "form" is direct submit; "confirm" is the explicit step for large stakes. */
   const [stage, setStage] = useState<"form" | "confirm">("form");
 
-  const amountNum = Number(amountStr) || 0;
+  const parsedAmount = Number(amountStr);
+  const amountNum = Number.isFinite(parsedAmount) && parsedAmount > 0 && parsedAmount <= 1e12 ? parsedAmount : 0;
   const amountWei = BigInt(Math.round(amountNum * 1e18));
 
   // The stock pool is a separate contract from the crypto pool, so the
@@ -153,7 +154,7 @@ export function QuickStakeSheet({
   // Crypto variants keep their existing spender (factoryAddress).
   const isStockMatch = variant === "stock-match";
   const isStockTarget = variant === "stock-target";
-  const allowanceSpender = isStockMatch ? STOCK_CONTRACTS.predictionPool : isStockTarget ? STOCK_MARKET_FACTORY_ADDRESS : factoryAddress;
+  const allowanceSpender = isStockMatch ? STOCK_CONTRACTS.predictionPool : isStockTarget ? STOCK_MARKET_FACTORY_ADDRESS : variant === "match" ? CONTRACTS.predictionPool : factoryAddress;
 
   // Allowance read (approve defensively when unknown, approve is idempotent).
   useEffect(() => {
@@ -178,7 +179,6 @@ export function QuickStakeSheet({
   const balanceOk = balance === null || amountWei <= balance;
   const minTick = isStockMatch ? STOCK_MIN_STAKE_TICK : isStockTarget ? STOCK_FACTORY_MIN_STAKE_TICK : variant === "match" ? MIN_STAKE_TICK : FACTORY_MIN_STAKE_TICK;
   const valid = amountNum >= minTick && balanceOk && (variant === "match" || isStockMatch || feesBps !== null);
-  const balanceTick = balance !== null ? Number(balance) / 1e18 : null;
 
   const est = useMemo(
     () =>
@@ -322,7 +322,7 @@ export function QuickStakeSheet({
           <>
             <div className="pr-8">
               <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500 dark:text-zinc-400">
-                <Zap className="h-3 w-3 text-[#2E7CF6]" /> Quick stake
+                <Zap className="h-3 w-3 text-[#2E7CF6]" /> Your prediction
               </div>
               <div className="mt-1 line-clamp-2 font-display text-base font-extrabold leading-snug text-zinc-900 dark:text-white sm:text-lg">
                 {question}
@@ -367,67 +367,7 @@ export function QuickStakeSheet({
               </button>
             ) : (
               <>
-                {/* Amount */}
-                <div className="mt-4">
-                  <div className="mb-1.5 flex items-baseline justify-between">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                      Amount
-                    </label>
-                    {balanceTick !== null && (
-                      <span className="text-[11px] font-semibold tabular-nums text-zinc-500">
-                        Balance: {balanceTick.toLocaleString(undefined, { maximumFractionDigits: 0 })} TICK
-                      </span>
-                    )}
-                  </div>
-                  <div className="relative">
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      min={minTick}
-                      value={amountStr}
-                      onChange={(e) => setAmountStr(e.target.value)}
-                      className={cn(
-                        "w-full rounded-xl border bg-transparent px-4 py-3 font-display text-lg font-extrabold tabular-nums outline-none transition-colors",
-                        "focus:border-[#2E7CF6]",
-                        balanceOk
-                          ? "border-black/10 dark:border-white/10"
-                          : "border-red-400 dark:border-red-500"
-                      )}
-                    />
-                    <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm font-bold text-zinc-400">
-                      TICK
-                    </span>
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {QUICK_AMOUNTS.map((q) => (
-                      <button
-                        key={q}
-                        onClick={() => setAmountStr(String(q))}
-                        className={cn(
-                          "rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums transition-colors",
-                          Number(amountStr) === q
-                            ? "border-[#2E7CF6] bg-[#2E7CF6]/10 text-[#1D4ED8] dark:text-[#7db3ff]"
-                            : "border-black/10 text-zinc-500 hover:border-[#2E7CF6]/40 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200"
-                        )}
-                      >
-                        {q}
-                      </button>
-                    ))}
-                    <button
-                      onClick={() => balanceTick !== null && setAmountStr(String(Math.floor(balanceTick)))}
-                      disabled={balanceTick === null || balanceTick <= 0}
-                      title={balanceTick !== null && balanceTick > 0 ? "Stake your full balance" : "No TICK balance"}
-                      className={cn(
-                        "rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors disabled:opacity-40",
-                        balanceTick !== null && Number(amountStr) === Math.floor(balanceTick) && balanceTick > 0
-                          ? "border-[#2E7CF6] bg-[#2E7CF6]/10 text-[#1D4ED8] dark:text-[#7db3ff]"
-                          : "border-black/10 text-zinc-500 hover:border-[#2E7CF6]/40 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200"
-                      )}
-                    >
-                      MAX
-                    </button>
-                  </div>
-                </div>
+                <StakeAmountControl value={amountStr} onChange={setAmountStr} minimum={minTick} balance={balance} disabled={busy} />
 
                 {/* Estimated payout */}
                 <div className="mt-4 flex items-center justify-between rounded-xl bg-emerald-500/[.08] px-4 py-3">
@@ -520,7 +460,7 @@ export function QuickStakeChips({
       className={cn(
         "relative flex flex-wrap items-center gap-1.5",
         // Mobile: always visible; sm+: hidden until the card is hovered/focused.
-        "opacity-100 sm:opacity-0 sm:transition-opacity sm:duration-200",
+        "opacity-100",
         "sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
       )}
     >
@@ -533,7 +473,7 @@ export function QuickStakeChips({
             onPick(o);
           }}
           className={cn(
-            "flex items-center gap-1.5 rounded-full border border-[#2E7CF6]/25 bg-[#2E7CF6]/[.06] px-2.5 py-1 text-[11px] font-bold text-zinc-700 transition-all active:scale-95",
+            "btn-secondary flex min-h-11 flex-1 items-center justify-center gap-2 text-sm font-bold",
             "hover:border-[#2E7CF6] hover:bg-[#2E7CF6]/15 hover:text-[#1D4ED8]",
             "dark:border-[#2E7CF6]/30 dark:bg-[#2E7CF6]/10 dark:text-zinc-200 dark:hover:border-[#2E7CF6] dark:hover:text-[#7db3ff]"
           )}
@@ -554,9 +494,7 @@ export function QuickStakeChips({
           </span>
         </button>
       ))}
-      <span className="hidden items-center gap-1 pl-0.5 text-[10px] font-bold uppercase tracking-wider text-[#2E7CF6] sm:flex">
-        <Zap className="h-3 w-3" /> Quick
-      </span>
+
     </div>
   );
 }

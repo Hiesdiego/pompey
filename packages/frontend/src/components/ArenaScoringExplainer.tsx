@@ -27,6 +27,8 @@
 
 "use client";
 
+import { InfoDisclosure } from "./InfoDisclosure";
+
 export const ARENA_SCORING_COPY = {
   headline: "How meme clashes are scored",
   goalRule:
@@ -62,13 +64,7 @@ const EXAMPLES: { title: string; body: string }[] = [
 
 export function ArenaScoringExplainer({ compact = false }: { compact?: boolean }) {
   return (
-    <section
-      aria-label="How meme clashes are scored"
-      className="glass rounded-2xl p-5"
-    >
-      <h3 className="mb-3 font-display text-sm font-bold uppercase tracking-widest text-zinc-900 dark:text-white">
-        {ARENA_SCORING_COPY.headline}
-      </h3>
+    <InfoDisclosure title="How clash scoring works">
       <ul className="space-y-2 text-sm text-zinc-600 dark:text-zinc-300">
         <li>
           <span className="font-semibold text-zinc-900 dark:text-white">Goal: </span>
@@ -115,6 +111,6 @@ export function ArenaScoringExplainer({ compact = false }: { compact?: boolean }
       <p className="mt-4 text-xs text-zinc-500 dark:text-zinc-400">
         Stock scoring is different: a banded goal scale there, not a fixed rate. Meme clashes use the crypto league scale, 1 goal = 0.5%.
       </p>
-    </section>
+    </InfoDisclosure>
   );
 }

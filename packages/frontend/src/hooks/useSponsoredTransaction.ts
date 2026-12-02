@@ -92,16 +92,6 @@ export function useSponsoredTransaction() {
       }
       if (calls.length === 0) throw new Error("No calls to send.");
 
-      if (client) {
-        return client.sendTransaction({
-          calls: calls.map((c) => ({
-            to: c.to,
-            data: c.data,
-            value: c.value ?? 0n,
-          })),
-        });
-      }
-
       if (embeddedWallet) {
         let last: Hex = "0x";
         for (const c of calls) {
@@ -122,6 +112,16 @@ export function useSponsoredTransaction() {
           last = result.hash;
         }
         return last;
+      }
+
+      if (client) {
+        return client.sendTransaction({
+          calls: calls.map((c) => ({
+            to: c.to,
+            data: c.data,
+            value: c.value ?? 0n,
+          })),
+        });
       }
 
       throw new Error("No usable transaction wallet is available. Finish signing in, then try again.");

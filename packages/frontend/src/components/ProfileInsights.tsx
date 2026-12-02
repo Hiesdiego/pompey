@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { LeaguePerformancePanel } from "./LeaguePerformancePanel";
 import { ArrowUpRight, BarChart3, LockKeyhole, TrendingDown, TrendingUp } from "lucide-react";
 import type { SocialAnalytics } from "../lib/social";
 import { TEMPLATE_NAMES } from "../lib/marketFactory";
@@ -27,22 +28,15 @@ function PerformanceChart({ data }: { data: SocialAnalytics["pnlCurve"] }) {
 }
 
 export function ProfileInsights({ analytics, loading, error }: { analytics: SocialAnalytics | null; loading: boolean; error: string | null }) {
-  if (error) return <div className={`${panel} p-6 text-sm text-red-500`}>Private analytics could not load: {error}</div>;
+  if (error) return <div className="space-y-5"><LeaguePerformancePanel /><div className={`${panel} p-6 text-sm text-zinc-500`}>Market history could not load: {error}</div></div>;
   if (loading || !analytics) return <div className={`${panel} p-8 text-sm text-zinc-500`}>Loading your market performance…</div>;
-  const net = BigInt(analytics.netPnlTick);
-  const resolvedStake = BigInt(analytics.resolvedStakeTick);
-  const roi = resolvedStake > 0n ? Number(net * 10_000n / resolvedStake) / 100 : null;
-  const rate = analytics.resolvedMarkets ? analytics.profitableMarkets / analytics.resolvedMarkets * 100 : null;
+
 
   return <div className="min-w-0 space-y-5">
+    <LeaguePerformancePanel />
     <div className="flex items-start gap-2 text-xs text-zinc-500"><LockKeyhole className="h-4 w-4 shrink-0" /> Only you can view these financial figures. Results use final market payouts and are grouped by market.</div>
     {(analytics.incompleteSettlements > 0 || analytics.undatedSettlements > 0) && <div className="rounded-xl border border-amber-500/25 bg-amber-500/[.08] p-4 text-sm text-amber-800 dark:text-amber-300">{analytics.incompleteSettlements} market settlements are missing payout data. {analytics.undatedSettlements} settled markets have no resolution time and are omitted from the chart. Totals only include markets with complete payout data.</div>}
-    <section className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Private performance metrics">
-      <div className="min-w-0 rounded-[1.5rem] bg-[#0d224b] p-4 text-white sm:p-5"><p className="text-xs font-semibold text-white/60">Net settled P&L</p><p className="mt-3 font-display text-2xl font-black tabular-nums [overflow-wrap:anywhere] sm:text-3xl">{signed(analytics.netPnlTick)}</p><p className="mt-1 text-xs text-white/60">TICK · payouts minus stakes</p></div>
-      <div className={`${panel} min-w-0 p-4 sm:p-5`}><p className="text-xs text-zinc-500">Return on settled stakes</p><p className="mt-3 font-display text-2xl font-black tabular-nums [overflow-wrap:anywhere] sm:text-3xl">{roi === null ? "—" : `${roi > 0 ? "+" : ""}${roi.toFixed(1)}%`}</p><p className="mt-1 text-xs text-zinc-500 [overflow-wrap:anywhere]">Net P&L ÷ {formatTick(resolvedStake)} TICK staked</p></div>
-      <div className={`${panel} min-w-0 p-4 sm:p-5`}><p className="text-xs text-zinc-500">Profitable markets</p><p className="mt-3 font-display text-2xl font-black tabular-nums [overflow-wrap:anywhere] sm:text-3xl">{analytics.profitableMarkets}<span className="text-base text-zinc-400"> / {analytics.resolvedMarkets}</span></p><p className="mt-1 text-xs text-zinc-500">{rate === null ? "No resolved markets" : `${rate.toFixed(1)}% finished ahead`}</p></div>
-      <div className={`${panel} min-w-0 p-4 sm:p-5`}><p className="text-xs text-zinc-500">Staked in open markets</p><p className="mt-3 font-display text-2xl font-black tabular-nums [overflow-wrap:anywhere] sm:text-3xl">{formatTick(analytics.openStakeTick)}</p><p className="mt-1 text-xs text-zinc-500">TICK · excluded from settled P&L</p></div>
-    </section>
+    <div><h2 className="font-display text-xl font-bold">Current-season crypto market history</h2><p className="mt-2 text-sm text-zinc-500">Your indexed market settlements, formats, and recent results for this season.</p></div>
     <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(280px,1fr)]">
       <section className={`${panel} p-5 sm:p-6`}><div className="flex items-center gap-2"><BarChart3 className="h-4 w-4 text-[#2E7CF6]" /><h2 className="font-display text-lg font-black">Settled performance</h2></div><p className="mt-1 text-xs text-zinc-500">Cumulative net TICK, plotted when each market resolved.</p><div className="mt-5"><PerformanceChart data={analytics.pnlCurve} /></div></section>
       <section className={`${panel} p-5 sm:p-6`}><h2 className="font-display text-lg font-black">By market format</h2><p className="mt-1 text-xs text-zinc-500">Markets with positive net payout after all stakes.</p><div className="mt-5 space-y-5">{analytics.byTemplate.length ? analytics.byTemplate.map((row) => { const pct = row.resolved ? row.profitable / row.resolved * 100 : 0; return <div key={row.templateId}><div className="flex justify-between gap-3 text-sm"><span className="font-semibold">{TEMPLATE_NAMES[row.templateId] ?? "Market"}</span><span className="tabular-nums text-zinc-500">{row.profitable}/{row.resolved}</span></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"><div className="h-full rounded-full bg-[#2E7CF6]" style={{ width: `${pct}%` }} /></div></div>; }) : <p className="text-sm text-zinc-500">No resolved market positions yet.</p>}</div></section>

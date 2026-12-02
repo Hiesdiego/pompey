@@ -115,6 +115,7 @@ export class StockNavPoller extends EventEmitter {
   private readonly idlePollMs: number;
   /** Last GOOD tick per teamId (suspect ticks never land here). */
   private readonly latest = new Map<number, NavTick>();
+  private readonly history = new Map<number, Array<{ t: number; p: number }>>();
   /** Latest suspect tick per teamId, for manual review. */
   private readonly suspect = new Map<number, NavTick>();
   private timer: NodeJS.Timeout | null = null;
@@ -191,6 +192,10 @@ export class StockNavPoller extends EventEmitter {
   /** Synchronous in-memory read: the feed never awaits the network. */
   getLatest(teamId: number): NavTick | undefined {
     return this.latest.get(teamId);
+  }
+
+  getHistory(teamId: number): Array<{ t: number; p: number }> {
+    return (this.history.get(teamId) ?? []).filter((p) => p.t >= Date.now() - 7 * 86_400_000).map((p) => ({ ...p }));
   }
 
   getAllLatest(): Map<number, NavTick> {
@@ -304,6 +309,12 @@ export class StockNavPoller extends EventEmitter {
         continue;
       }
       this.latest.set(team.teamId, tick);
+      const points = this.getHistory(team.teamId);
+      const price = Number(tick.navPrice);
+      if (Number.isFinite(price) && price > 0 && points.at(-1)?.t !== tick.navPriceUpdatedAtMs) {
+        points.push({ t: tick.navPriceUpdatedAtMs, p: price });
+        this.history.set(team.teamId, points.slice(-1500));
+      }
       this.suspect.delete(team.teamId);
       count++;
     }

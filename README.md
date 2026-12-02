@@ -249,3 +249,23 @@ TICKR is software for making predictions — not financial advice, not a promise
 ### Stock League hub
 
 The `/stocks` route provides live and upcoming stock fixtures, recent results, compact standings, reference NAV timestamps, and scoring guidance. `/stock` redirects to `/stocks`; unified fixtures and standings retain their Stocks filters. Stock scoring uses the Nov 27 banded scale with no goal cap, not a fixed percentage per goal. See [stock scoring](packages/docs/stock-scoring.md).
+
+
+## UI upgrades, account controls, and performance analytics
+
+Apply `packages/backend/sql/spending-controls.sql` and `packages/backend/sql/performance-analytics.sql` in Supabase **before deploying the updated frontend/backend**. Spending checks fail closed if the controls service is unavailable; claims do not require a spending check. Both services use the existing service-role database connection and Privy authentication. No contract redeployment is required.
+
+- `/settings` manages rolling 24-hour and 7-day gross-stake limits across the account's linked wallets. Lower limits apply immediately; increases/removals wait 24 hours. Cooling-off periods cannot be shortened. Pending or interrupted submissions stay reserved until a confirmed reverted transaction releases them or they leave the rolling window. These controls cover app submissions from this release, not direct contract calls or earlier activity.
+- Cross-league analytics use the new `PerformanceIndexer` and separate contract/season identities. Set deployment blocks accurately (`MARKET_FACTORY_DEPLOY_BLOCK`, `STOCK_LEADERBOARD_SCAN_START_BLOCK`, `STOCK_MARKET_FACTORY_DEPLOY_BLOCK`, `ARENA_CLASH_FACTORY_DEPLOY_BLOCK`). `PERFORMANCE_SCAN_START_BLOCK` optionally supplies the common starting block for crypto sources. Backfill is bounded and resumable; the UI reports indexing progress. Historical settlement reads require an RPC endpoint that supports the indexed blocks. Winning fixture positions enter net results once their actual claim payout is indexed, avoiding historical fee guesses. Fees shown are deductions from gross winning-pool entitlement, including integer rounding, and are already reflected in P&L.
+- Match research reuses the existing configured news feeds. Set backend-only `FINNHUB_API_KEY` to enable upcoming earnings dates; missing calendar data is displayed explicitly. Stock NAV history collects validated publications in memory (up to seven days) and starts again after a backend restart. No price samples or earnings dates are invented.
+- Market, fixture, and team watches use wallet-scoped browser storage. Alerts run while the app is open; browser notifications are optional. The jackpot announcement dismissal persists on that browser/device.
+- Documentation now uses a catch-all route so nested stock and arena guides build and serve normally.
+
+Focused checks (from `packages/backend`):
+
+```powershell
+./node_modules/.bin/tsx.cmd --test ../frontend/src/lib/performanceMetrics.test.ts ../frontend/src/lib/watchTargets.test.ts ../frontend/src/lib/priceTargetOutcomes.test.ts ../frontend/src/lib/marketOdds.test.ts ../frontend/src/lib/priceTargetQuestion.test.ts ../docs/tests/routes.test.mjs ../docs/tests/stock-scoring.test.mjs
+./node_modules/.bin/tsx.cmd --test src/services/performanceIndexer.test.ts src/services/stockMarketIndexer.test.ts src/services/leagueCommentaryContext.test.ts
+```
+
+Build the docs before running its generated-route check. `packages/backend/sql/spending-controls.test.sql` is a rollback-only database check for limits, delayed increases and non-cancellable cooling off; run it against a disposable database after applying the spending migration.

@@ -1,4 +1,5 @@
 "use client";
+import { InfoDisclosure } from "./InfoDisclosure";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -81,7 +82,7 @@ export function ArenaOracleAuditCard({
     }
   };
 
-  return <section className="glass mb-6 rounded-3xl p-5 sm:p-6" aria-labelledby="arena-audit-title">
+  return <InfoDisclosure title="Oracle inputs & settlement evidence" className="mb-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <p className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-[.18em] text-[#1D4ED8] dark:text-[#7db3ff]"><ShieldCheck className="h-4 w-4" /> Full-time audit</p>
@@ -124,5 +125,5 @@ export function ArenaOracleAuditCard({
       {factory && explorer && <a href={`${explorer}/address/${factory}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[#1D4ED8] hover:underline dark:text-[#7db3ff]">View factory contract <ExternalLink className="h-3.5 w-3.5" /></a>}
       <Link href="/about#audit" className="text-[#1D4ED8] hover:underline dark:text-[#7db3ff]">How the result is calculated</Link>
     </div>
-  </section>;
+  </InfoDisclosure>;
 }

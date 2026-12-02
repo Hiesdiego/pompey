@@ -1,5 +1,8 @@
 
 "use client";
+import { MatchResearch } from "../../../components/MatchResearch";
+import { WatchButton } from "../../../components/WatchButton";
+import { fixtureWatchKey, teamWatchKey } from "../../../lib/watchTargets";
 
 import { scoreFromSnapshot } from "@tickr/shared/matchScore";
 import { LeagueCommentaryPanel } from "../../../components/LeagueCommentaryPanel";
@@ -351,6 +354,8 @@ export default function MatchPage() {
         settlementUrl={CONTRACTS.predictionPool ? `${ACTIVE_CHAIN.blockExplorers.default.url}/address/${CONTRACTS.predictionPool}` : undefined}
       />
       {status === "settled" && <OracleAuditCard fixture={fixture} snapshot={snapshot} scoreline={settledScoreline} />}
+      <div className="mb-4 flex flex-wrap gap-2"><WatchButton marketId={fixtureWatchKey("crypto", fixture.seasonId, fixture.fixtureId)} label={`${fixture.home.name} vs ${fixture.away.name}`} /><WatchButton marketId={teamWatchKey("crypto", fixture.home.teamId)} label={fixture.home.name} /><WatchButton marketId={teamWatchKey("crypto", fixture.away.teamId)} label={fixture.away.name} /></div>
+      <MatchResearch league="crypto" symbols={[fixture.home.symbol, fixture.away.symbol]} />
       <ExceptionalOutcomeRules league="crypto" />
 
       {(status === "upcoming" || status === "scheduled" || status === "tba") && (

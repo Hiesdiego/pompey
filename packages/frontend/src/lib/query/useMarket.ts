@@ -13,7 +13,7 @@
 
 "use client";
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { getPublicClient } from "../../hooks/usePublicClient";
 import {
   MARKET_FACTORY_ABI,
@@ -102,7 +102,6 @@ export function useMarket(id: number | string | bigint | null | undefined) {
     enabled: idStr !== null,
     staleTime: 10_000,
     refetchInterval: 15_000,
-    placeholderData: keepPreviousData,
   });
 
   return {

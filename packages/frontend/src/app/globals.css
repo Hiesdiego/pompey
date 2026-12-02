@@ -2,6 +2,63 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Shared controls and supporting information across every league. */
+@layer components {
+  .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    min-height: 2.75rem;
+    padding: .625rem 1rem;
+    border: 0;
+    border-radius: .875rem;
+    background: #edf2fa;
+    color: #24446f;
+    font-size: .875rem;
+    font-weight: 650;
+    transition: background .15s, transform .15s;
+  }
+  .btn-secondary:hover { background: #dce8fa; }
+  .dark .btn-secondary { background: #1c293d; color: #c3d9ff; }
+  .dark .btn-secondary:hover { background: #253957; }
+  .info-disclosure { border-radius: 1rem; background: rgb(125 145 175 / .06); }
+  .info-disclosure > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 3rem;
+    padding: .75rem 1rem;
+    cursor: pointer;
+    list-style: none;
+    font-size: .875rem;
+    font-weight: 600;
+  }
+  .info-disclosure > summary::-webkit-details-marker { display: none; }
+  .info-disclosure[open] > summary .disclosure-chevron { transform: rotate(180deg); }
+  .disclosure-content { padding: 0 1rem 1rem; font-size: .875rem; line-height: 1.65; }
+  .stake-panel { padding: 1.5rem; border-radius: 1.5rem; }
+  .stake-panel input[type=number] { min-height: 3.25rem; font-size: 1.125rem; }
+  .stake-panel button { min-height: 2.75rem; }
+}
+
+:where(button, a, summary, input, select, textarea):focus-visible {
+  outline: 3px solid #2e7cf6;
+  outline-offset: 3px;
+}
+button:not(:disabled), summary { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+.tabular-nums { overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  button, summary, [role=tab] { min-height: 44px; }
+  input, select, textarea { font-size: max(1rem, 16px); }
+  .stake-panel :is(p, label) { font-size: .875rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+
 @theme {
   --font-display: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
@@ -286,4 +343,11 @@ input[type="number"] {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+@media (pointer: coarse) {
+  .stake-panel [class*="text-[10px]"],
+  .stake-panel [class*="text-[11px]"],
+  .stake-panel [class*="text-xs"] { font-size: .875rem; }
+  .surface-card [class*="text-[9px]"] { font-size: .75rem; }
 }
