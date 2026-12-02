@@ -18,21 +18,15 @@
  */
 
 import Link from "next/link";
-import { Trophy } from "lucide-react";
+import { Check, Trophy } from "lucide-react";
 import { useArenaCups, useArenaRankings, useCurrentCup } from "../../lib/query/useArena";
 import type { CupTie, RankingSide } from "../../lib/arenaContracts";
 import { arenaDisplaySymbol } from "../../lib/arenaContracts";
+import { cupBracketRoundLabel } from "../../lib/arenaCupRounds";
 import { formatUtcDate } from "../../lib/utcTime";
 import { MemeLogo } from "../../components/MemeLogo";
 import { SectionTitle, EmptyState, ErrorState, SkeletonCards } from "../../components/States";
 import { cn } from "../../lib/cn";
-
-function roundLabel(round: number, totalRounds: number): string {
-  if (round === totalRounds - 1) return "Final";
-  if (round === totalRounds - 2) return "Semi-finals";
-  if (round === totalRounds - 3) return "Quarter-finals";
-  return `Round ${round + 1}`;
-}
 
 function SideRow({ side, seed, isWinner }: { side: RankingSide | null; seed: number | null; isWinner: boolean }) {
   if (!side) {
@@ -46,23 +40,22 @@ function SideRow({ side, seed, isWinner }: { side: RankingSide | null; seed: num
   return (
     <div
       className={cn(
-        "flex items-center gap-2 rounded-xl px-3 py-2 text-sm",
+        "flex min-w-0 items-center gap-2 rounded-xl px-3 py-2 text-sm",
         isWinner ? "bg-emerald-500/[.08] font-bold" : "bg-black/[.03] dark:bg-white/[.04]"
       )}
     >
-      <span className="w-8 shrink-0 text-xs font-bold tabular-nums text-zinc-500">{seed !== null ? `#${seed}` : ""}</span>
+      <span className="w-6 shrink-0 text-xs font-bold tabular-nums text-zinc-500">{seed !== null ? `#${seed}` : ""}</span>
       <MemeLogo symbol={side.symbol} logoUrl={side.logoUrl} imageUrl={side.imageUrl} size={28} />
-      <span className="min-w-0 flex-1 truncate">
-        {side.name} <span className="text-zinc-500">({arenaDisplaySymbol(side.symbol)})</span>
+      <span className="min-w-0 flex-1">
+        <span className="block break-words font-semibold">{side.name}</span>
+        <span className="block break-words text-xs text-zinc-500">{arenaDisplaySymbol(side.symbol)}</span>
       </span>
-      {isWinner && <span className="shrink-0 text-xs font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Winner</span>}
+      {isWinner && <span className="inline-flex shrink-0 items-center gap-1 text-xs font-extrabold text-emerald-600 dark:text-emerald-400" aria-label="Winner"><Check className="h-4 w-4" aria-hidden="true" /><span className="hidden sm:inline">Winner</span></span>}
     </div>
   );
 }
 
-function TieCard({ tie, round, totalRounds }: { tie: CupTie; round: number; totalRounds: number }) {
-  void round;
-  void totalRounds;
+function TieCard({ tie }: { tie: CupTie }) {
   const winnerIsA = tie.winner !== null && tie.memeA !== null && tie.winner.toLowerCase() === tie.memeA.address.toLowerCase();
   const winnerIsB = tie.winner !== null && tie.memeB !== null && tie.winner.toLowerCase() === tie.memeB.address.toLowerCase();
   const body = (
@@ -85,28 +78,27 @@ function TieCard({ tie, round, totalRounds }: { tie: CupTie; round: number; tota
   );
   if (tie.clashId !== null) {
     return (
-      <Link href={`/arena/clash/${tie.clashId}`} className="surface-card block rounded-2xl p-4 transition hover:border-[#2E7CF6]/40">
+      <Link href={`/arena/clash/${tie.clashId}`} className="surface-card block min-w-0 rounded-2xl p-3 transition hover:border-[#2E7CF6]/40 sm:p-4">
         {body}
       </Link>
     );
   }
-  return <div className="surface-card rounded-2xl p-4">{body}</div>;
+  return <div className="surface-card min-w-0 rounded-2xl p-3 sm:p-4">{body}</div>;
 }
 
 function CupSide({ label, side }: { label: string; side: RankingSide | null }) {
   return (
-    <span className="inline-flex min-w-0 items-center gap-2">
-      <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">{label}</span>
-      {side ? (
+    <div className="grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-2">
+      <span className="text-xs font-bold text-zinc-500 dark:text-zinc-400">{label}</span>
+      <span className="flex min-w-0 items-center gap-2">{side ? (
         <>
           <MemeLogo symbol={side.symbol} logoUrl={side.logoUrl} imageUrl={side.imageUrl} size={24} />
-          <span className="truncate font-semibold">{side.name}</span>
-          <span className="text-xs text-zinc-500">({arenaDisplaySymbol(side.symbol)})</span>
+          <span className="min-w-0 break-words text-sm font-semibold">{side.name}<span className="block text-xs font-normal text-zinc-500">{arenaDisplaySymbol(side.symbol)}</span></span>
         </>
       ) : (
         <span className="text-zinc-500">To be decided</span>
-      )}
-    </span>
+      )}</span>
+    </div>
   );
 }
 
@@ -139,8 +131,8 @@ export default function ArenaPage() {
   }
 
   return (
-    <div className="pb-14">
-      <div className="mb-6 rounded-3xl border border-pink-500/20 bg-gradient-to-br from-pink-500/15 via-fuchsia-500/5 to-transparent p-6"><p className="mb-2 text-sm font-bold uppercase tracking-widest text-pink-600 dark:text-pink-400">The Weekly Meme Cup</p><h1 className="font-display text-3xl font-black">Meme Arena</h1><p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">Follow the bracket, celebrate the champions, and track the memes climbing the rankings.</p></div>
+    <div className="min-w-0 pb-14">
+      <div className="mb-5 rounded-2xl border border-pink-500/20 bg-gradient-to-br from-pink-500/15 via-fuchsia-500/5 to-transparent p-4 sm:mb-6 sm:rounded-3xl sm:p-6"><p className="mb-2 text-xs font-bold uppercase tracking-widest text-pink-600 dark:text-pink-400 sm:text-sm">The Weekly Meme Cup</p><h1 className="font-display text-2xl font-black sm:text-3xl">Meme Arena</h1><p className="mt-2 text-sm leading-6 text-zinc-600 dark:text-zinc-300">Follow the bracket, celebrate the champions, and track the memes climbing the rankings.</p></div>
       <p className="mb-8 max-w-2xl text-sm leading-6 text-zinc-500 dark:text-zinc-400">
         The Weekly Meme Cup and the cup rankings. Memes qualify on age, liquidity and trailing 7 day volume. Rankings come from cup matches only and never affect qualification or seeding.
       </p>
@@ -158,10 +150,10 @@ export default function ArenaPage() {
             </p>
             {cup.rounds.map((round) => (
               <div key={round.round}>
-                <h3 className="mb-3 font-display text-base font-bold">{roundLabel(round.round, cup.rounds.length)}</h3>
+                <h3 className="mb-3 font-display text-base font-bold">{cupBracketRoundLabel(round, cup.bracketSize)}</h3>
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {round.ties.map((tie) => (
-                    <TieCard key={tie.tieIndex} tie={tie} round={round.round} totalRounds={cup.rounds.length} />
+                    <TieCard key={tie.tieIndex} tie={tie} />
                   ))}
                 </div>
               </div>
@@ -177,11 +169,11 @@ export default function ArenaPage() {
         ) : (
           <div className="space-y-3">
             {cups.map((past) => (
-              <div key={String(past.id)} className="surface-card flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl p-4">
-                <span className="font-display text-sm font-bold tabular-nums">{formatUtcDate(past.weekStart)}</span>
-                <span className="text-sm text-zinc-500">{past.bracketSize} bracket · {past.fieldSize} qualified · {past.status}</span>
-                <CupSide label="Champion" side={past.champion} />
-                <CupSide label="Runner-up" side={past.runnerUp} />
+              <div key={String(past.id)} className="surface-card min-w-0 rounded-2xl p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-display text-sm font-bold tabular-nums">{formatUtcDate(past.weekStart)}</span>
+                <span className="text-xs text-zinc-500">{past.bracketSize} bracket · {past.fieldSize} qualified</span></div>
+                <div className="mt-4 grid min-w-0 gap-3 sm:grid-cols-2"><CupSide label="Champion" side={past.champion} />
+                <CupSide label="Runner-up" side={past.runnerUp} /></div>
               </div>
             ))}
           </div>
@@ -197,7 +189,21 @@ export default function ArenaPage() {
         {rankingsQuery.isError ? <ErrorState message="Could not load rankings." onRetry={() => void rankingsQuery.refetch()} /> : rankings.length === 0 ? (
           <EmptyState title="No rankings yet" message="Rankings appear after the first cup matches settle." />
         ) : (
-          <div className="surface-card overflow-x-auto rounded-2xl">
+          <>
+          <ol aria-label="Meme cup rankings" className="space-y-3 sm:hidden">
+            {rankings.map((row) => <li key={row.address} className="surface-card min-w-0 p-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="shrink-0 font-display text-sm font-bold tabular-nums text-zinc-500">#{row.rank}</span>
+                <MemeLogo symbol={row.symbol} logoUrl={row.logoUrl} imageUrl={row.imageUrl} size={32} />
+                <div className="min-w-0 flex-1"><p className="break-words text-sm font-bold">{row.name}</p><p className="break-words text-xs text-zinc-500">{arenaDisplaySymbol(row.symbol)}</p></div>
+              </div>
+              <div className="mt-3 flex items-baseline justify-between gap-3"><span className="text-xs text-zinc-500">Points</span><span className="font-display text-lg font-bold tabular-nums">{row.points.toLocaleString()}</span></div>
+              <dl className="mt-3 grid grid-cols-4 gap-2 border-t border-black/[.06] pt-3 dark:border-white/[.07]">
+                {[["Wins", row.wins], ["Losses", row.losses], ["Cups", row.appearances], ["Titles", row.titles]].map(([label, value]) => <div key={label}><dt className="text-xs text-zinc-500">{label}</dt><dd className="mt-1 text-sm font-bold tabular-nums">{value}</dd></div>)}
+              </dl>
+            </li>)}
+          </ol>
+          <div role="region" aria-label="Meme cup rankings table" tabIndex={0} className="surface-card hidden max-w-full overflow-x-auto rounded-2xl sm:block">
             <table className="w-full min-w-[640px] text-left text-sm">
               <thead>
                 <tr className="border-b border-black/[.06] text-xs uppercase tracking-wider text-zinc-400 dark:border-white/[.07]">
@@ -215,10 +221,9 @@ export default function ArenaPage() {
                   <tr key={row.address} className="border-b border-black/[.04] last:border-0 dark:border-white/[.05]">
                     <td className="px-4 py-3 font-display font-bold tabular-nums">{row.rank}</td>
                     <td className="px-4 py-3">
-                      <span className="inline-flex items-center gap-2">
+                      <span className="inline-flex min-w-0 items-center gap-2">
                         <MemeLogo symbol={row.symbol} logoUrl={row.logoUrl} imageUrl={row.imageUrl} size={28} />
-                        <span className="font-semibold">{row.name}</span>
-                        <span className="text-xs text-zinc-500">({arenaDisplaySymbol(row.symbol)})</span>
+                        <span className="min-w-0 max-w-60"><span className="block truncate font-semibold" title={row.name}>{row.name}</span><span className="block truncate text-xs text-zinc-500">{arenaDisplaySymbol(row.symbol)}</span></span>
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right font-display font-bold tabular-nums">{row.points.toLocaleString()}</td>
@@ -231,6 +236,7 @@ export default function ArenaPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
     </div>

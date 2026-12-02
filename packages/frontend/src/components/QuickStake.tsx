@@ -435,7 +435,8 @@ export function QuickStakeSheet({
 
 /**
  * Quick-stake chips for a market or fixture card. Renders the top 3 outcomes
- * by pool share. Desktop: fades in on card hover. Mobile: always visible.
+ * in the supplied order. Two rows keep the team and pick/quote legible on
+ * narrow cards. Always visible for touch and keyboard access.
  * Each chip opens the QuickStakeSheet via `onPick`.
  * Pass league="stocks" for stock fixtures so the chips show stock team
  * badges; stock teamIds 0 to 11 overlap crypto teamIds, so the crypto
@@ -457,39 +458,42 @@ export function QuickStakeChips({
 
   return (
     <div
+      role="group"
+      aria-label="Quick picks"
       className={cn(
-        "relative flex flex-wrap items-center gap-1.5",
-        // Mobile: always visible; sm+: hidden until the card is hovered/focused.
-        "opacity-100",
-        "sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+        "relative grid grid-cols-3 gap-2",
+        top.length === 2 && "grid-cols-2",
+        top.length === 1 && "grid-cols-1"
       )}
     >
       {top.map((o) => (
         <button
           key={o.index}
+          type="button"
+          aria-label={`Pick ${o.label}${o.odds != null ? `, projected ${formatMarketOdds(o.odds)} for 10 TICK` : ""}`}
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
             onPick(o);
           }}
           className={cn(
-            "btn-secondary flex min-h-11 flex-1 items-center justify-center gap-2 text-sm font-bold",
+            "btn-secondary min-h-[4.25rem] min-w-0 flex-col gap-1 px-2 py-2 text-sm font-bold",
             "hover:border-[#2E7CF6] hover:bg-[#2E7CF6]/15 hover:text-[#1D4ED8]",
             "dark:border-[#2E7CF6]/30 dark:bg-[#2E7CF6]/10 dark:text-zinc-200 dark:hover:border-[#2E7CF6] dark:hover:text-[#7db3ff]"
           )}
           title={`Quick-stake on ${o.label}${o.odds != null ? `, projected ${formatMarketOdds(o.odds)} for 10 TICK` : ""}`}
         >
-          {o.teamId !== null ? (
-            league === "stocks" ? (
-              <StockTeamBadge teamId={o.teamId} size={16} showName={false} />
-            ) : (
-              <TeamBadge teamId={o.teamId} size={16} showName={false} />
-            )
-          ) : (
-            <span className="text-[9px] font-extrabold text-[#2E7CF6]">{o.index + 1}</span>
-          )}
-          <span className="max-w-20 truncate">{o.label}</span>
-          <span className="font-display tabular-nums text-[#2E7CF6] dark:text-[#7db3ff]">
+          <span className="flex min-w-0 max-w-full items-center justify-center gap-1.5">
+            {o.teamId !== null && <span className="shrink-0" aria-hidden="true">
+              {league === "stocks" ? (
+                <StockTeamBadge teamId={o.teamId} size={18} showName={false} />
+              ) : (
+                <TeamBadge teamId={o.teamId} size={18} showName={false} />
+              )}
+            </span>}
+            <span className="min-w-0 break-words leading-4">{o.label}</span>
+          </span>
+          <span className="whitespace-nowrap font-display text-xs tabular-nums text-[#2E7CF6] dark:text-[#7db3ff]">
             {o.odds == null ? "Pick" : formatMarketOdds(o.odds)}
           </span>
         </button>

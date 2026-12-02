@@ -381,8 +381,28 @@ export default function HomePage() {
     .sort((a, b) => a.closesAt - b.closesAt).slice(0, 12);
   const names = teams.map((t) => ({ symbol: t.symbol }));
 
-  return <div className="space-y-10 pb-14">
-    <section className="relative overflow-hidden rounded-[2rem] bg-[#102951] px-6 py-9 text-white sm:px-10 sm:py-12"><div className="pointer-events-none absolute -right-24 -top-32 h-96 w-96 rounded-full bg-[#2E7CF6]/35 blur-3xl" /><div className="relative max-w-3xl"><p className="text-sm font-semibold text-blue-200">Crypto / Stocks / Meme Arena</p><h1 className="mt-4 max-w-2xl font-display text-4xl font-black leading-[1.1] tracking-tight sm:text-5xl">Real markets.<br />A whole new matchday.</h1><p className="mt-5 max-w-xl text-base leading-7 text-blue-100/80">Follow the fixtures. Read the price action. Back your prediction with TICK and watch the match unfold.</p><div className="mt-7 flex flex-wrap gap-3"><Link href="/fixtures" className="gradient-cta inline-flex min-h-12 items-center rounded-xl px-5 py-3 font-bold">Explore fixtures</Link><Link href="/markets" className="inline-flex min-h-12 items-center rounded-xl bg-white/15 px-5 py-3 font-bold hover:bg-white/25">Browse markets</Link><Link href="/how-to-play" className="inline-flex min-h-12 items-center px-3 text-sm font-semibold text-blue-100">How to play</Link></div></div><div className="relative mt-8 flex flex-wrap gap-3 text-sm font-semibold text-blue-100/90"><span className="rounded-full bg-white/10 px-4 py-2">{liveMatches.length + liveStock.length + liveMemes.length} matches live</span><span className="rounded-full bg-white/10 px-4 py-2">{upcoming.length + upcomingStock.length} fixtures up next</span><Link href="/campaign" className="rounded-full bg-white/10 px-4 py-2 hover:bg-white/20">500 USDC jackpot rewards</Link></div></section>
+  return <div className="space-y-6 pb-14 sm:space-y-10">
+    <section className="relative overflow-hidden rounded-2xl bg-[#102951] p-5 text-white sm:rounded-[2rem] sm:px-10 sm:py-12">
+      <div className="pointer-events-none absolute -right-24 -top-32 h-96 w-96 rounded-full bg-[#2E7CF6]/35 blur-3xl" />
+      <div className="relative max-w-3xl">
+        <p className="text-xs font-semibold text-blue-200 sm:text-sm">Crypto / Stocks / Meme Arena</p>
+        <h1 className="mt-3 max-w-2xl font-display text-2xl font-black leading-[1.15] tracking-tight sm:mt-4 sm:text-5xl">Real markets.<br /><span className="sm:hidden">A new matchday.</span><span className="hidden sm:inline">A whole new matchday.</span></h1>
+        <p className="mt-3 max-w-xl text-sm leading-6 text-blue-100/80 sm:mt-5 sm:text-base sm:leading-7"><span className="sm:hidden">Follow fixtures. Back your prediction with TICK.</span><span className="hidden sm:inline">Follow the fixtures. Read the price action. Back your prediction with TICK and watch the match unfold.</span></p>
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:mt-7 sm:flex sm:flex-wrap sm:gap-3">
+          <Link href="/fixtures" className="gradient-cta inline-flex min-h-11 items-center justify-center rounded-xl px-3 py-2.5 text-sm font-bold sm:min-h-12 sm:px-5 sm:py-3 sm:text-base"><span className="sm:hidden">Fixtures</span><span className="hidden sm:inline">Explore fixtures</span></Link>
+          <Link href="/markets" className="inline-flex min-h-11 items-center justify-center rounded-xl bg-white/15 px-3 py-2.5 text-sm font-bold hover:bg-white/25 sm:min-h-12 sm:px-5 sm:py-3 sm:text-base"><span className="sm:hidden">Markets</span><span className="hidden sm:inline">Browse markets</span></Link>
+          <Link href="/how-to-play" className="hidden min-h-12 items-center px-3 text-sm font-semibold text-blue-100 sm:inline-flex">How to play</Link>
+        </div>
+      </div>
+      <div className="relative mt-4 flex flex-wrap items-center gap-3 text-xs font-semibold text-blue-100/90 sm:mt-8 sm:text-sm">
+        <div className="grid gap-1 sm:flex sm:gap-3">
+          <span className="sm:rounded-full sm:bg-white/10 sm:px-4 sm:py-2">{liveMatches.length + liveStock.length + liveMemes.length} matches live</span>
+          <span className="sm:rounded-full sm:bg-white/10 sm:px-4 sm:py-2">{upcoming.length + upcomingStock.length} fixtures up next</span>
+        </div>
+        <Link href="/campaign" className="hidden rounded-full bg-white/10 px-4 py-2 hover:bg-white/20 sm:inline-flex">500 USDC jackpot rewards</Link>
+        <Link href="/how-to-play" className="ml-auto inline-flex min-h-11 items-center text-blue-100 underline underline-offset-4 sm:hidden">How to play</Link>
+      </div>
+    </section>
     <PriceTicker prices={prices} />
     {authenticated && <MyPicksDashboard markets={markets ?? []} fixtures={fixtures} teams={teams} />}
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_350px]">

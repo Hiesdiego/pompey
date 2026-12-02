@@ -24,23 +24,19 @@ import { formatTick } from "../lib/format";
 import { cn } from "../lib/cn";
 import { CampaignBanner } from "./CampaignBanner";
 
-const NAV = [
-  { href: "/claims", label: "Claims" },
-  { href: "/", label: "Home" },
-  { href: "/fixtures", label: "Fixtures" },
-  { href: "/stocks", label: "Stocks" },
-  { href: "/standings", label: "Standings" },
-  { href: "/markets", label: "Markets" },
-  { href: "/watchlist", label: "Watchlist" },
-  { href: "https://docs.tickrbase.top", label: "Docs" },
-];
+type HeaderLink = { href: string; label: string; primary?: boolean; bottomNav?: boolean; pink?: boolean };
 
-const QUICK_NAV = [
-  { href: "/campaign", label: "Jackpot", pink: false },
+const NAV: HeaderLink[] = [
+  { href: "/", label: "Home", primary: true, bottomNav: true },
+  { href: "/fixtures", label: "Fixtures", primary: true, bottomNav: true },
+  { href: "/markets", label: "Markets", primary: true, bottomNav: true },
   { href: "/arena", label: "Meme Arena", pink: true },
-  { href: "/stocks", label: "Stock League", pink: false },
-  { href: "/fixtures?league=crypto", label: "Crypto fixtures", pink: false },
-  { href: "/#trending", label: "Trending", pink: false },
+  { href: "/stocks", label: "Stock League" },
+  { href: "/campaign", label: "Jackpot", bottomNav: true },
+  { href: "/standings", label: "League table" },
+  { href: "/watchlist", label: "Watchlist" },
+  { href: "/claims", label: "Claims", primary: true },
+  { href: "https://docs.tickrbase.top", label: "Docs" },
 ];
 
 function ThemeToggle({ inMenu = false }: { inMenu?: boolean }) {
@@ -288,14 +284,14 @@ export function Header() {
               BETA
             </span>
           </Link>
-          <nav className="hidden items-center gap-0.5 xl:flex">
-            {NAV.map((n) => (
+          <nav aria-label="Main navigation" className="hidden items-center gap-0.5 xl:flex">
+            {NAV.filter((n) => n.primary).map((n) => (
               <Link
                 key={n.href}
                 href={n.href}
+                aria-current={pathname === n.href ? "page" : undefined}
                 className={cn(
                   "rounded-xl px-2.5 py-2.5 text-sm font-medium transition-all",
-                  n.href === "/claims" && "!bg-[#2E7CF6] !text-white font-bold",
                   pathname === n.href
                     ? "bg-[#2E7CF6]/12 text-[#1D4ED8] dark:bg-[#2E7CF6]/15 dark:text-[#7db3ff]"
                     : "text-zinc-500 hover:bg-black/5 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-zinc-100"
@@ -340,16 +336,18 @@ export function Header() {
           )}
         </div>
       </div>
-      <nav aria-label="Quick navigation" className="mx-auto flex min-w-0 max-w-6xl items-center gap-2 overflow-x-auto overscroll-x-contain border-t border-black/5 px-4 py-2.5 dark:border-white/5">
-        {[{ href: "/claims", label: "Claims", pink: false }, ...NAV.filter((n) => ["/", "/fixtures", "/markets"].includes(n.href)).map((n) => ({ ...n, pink: false })), ...QUICK_NAV, { href: "/standings", label: "League", pink: false }, ...NAV.filter((n) => !["/", "/markets", "/fixtures", "/standings", "/stocks", "/claims"].includes(n.href)).map((n) => ({ ...n, pink: false }))].map((n) => (
+      <nav aria-label="More navigation" className="mx-auto flex min-w-0 max-w-6xl items-center gap-2 overflow-x-auto overscroll-x-contain border-t border-black/5 px-4 py-2.5 dark:border-white/5">
+        {NAV.map((n) => (
           <Link
             key={n.href}
             href={n.href}
+            aria-current={pathname === n.href ? "page" : undefined}
             className={cn(
               "shrink-0 whitespace-nowrap rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors",
-              n.href === "/claims" && "!bg-[#2E7CF6] !text-white font-bold",
               n.pink ? "border-pink-500/25 bg-pink-500/10 text-pink-600 hover:bg-pink-500/20 dark:text-pink-400" : "border-black/5 bg-black/[.025] hover:bg-black/5 dark:border-white/10 dark:bg-white/[.025] dark:hover:bg-white/10",
-              n.href !== "/claims" && !QUICK_NAV.some((item) => item.href === n.href) && "xl:hidden",
+              n.primary
+                ? n.bottomNav ? "hidden md:inline-flex xl:hidden" : "xl:hidden"
+                : n.bottomNav && "hidden md:inline-flex",
               n.pink ? "" : pathname === n.href
                 ? "bg-[#2E7CF6]/12 text-[#1D4ED8] dark:bg-[#2E7CF6]/15 dark:text-[#7db3ff]"
                 : "text-zinc-500 dark:text-zinc-400"

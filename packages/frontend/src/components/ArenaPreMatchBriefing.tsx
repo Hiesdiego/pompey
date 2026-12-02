@@ -82,7 +82,7 @@ export function ArenaPreMatchBriefing({
     return BigInt(Math.round(Number(exampleStake) * multiplier));
   };
 
-  return <section className="glass mb-6 rounded-3xl p-5 sm:p-6" aria-labelledby="arena-pre-match-briefing-title">
+  return <section className="glass mb-6 min-w-0 break-words rounded-3xl p-4 sm:p-6" aria-labelledby="arena-pre-match-briefing-title">
     <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div><p className="text-[10px] font-extrabold uppercase tracking-[.18em] text-[#2E7CF6]">Pre-match briefing</p><h2 id="arena-pre-match-briefing-title" className="mt-1 font-display text-xl font-extrabold">Know the matchup</h2></div>
       <span className="rounded-full bg-[#2E7CF6]/10 px-3 py-1 text-[11px] font-semibold text-[#1D4ED8] dark:text-[#7db3ff]">Historical context · not a prediction</span>
@@ -93,9 +93,9 @@ export function ArenaPreMatchBriefing({
     </p>
 
     <div className="grid gap-3 sm:grid-cols-2">
-      <div className="rounded-2xl border border-black/[.07] bg-black/[.025] p-4 dark:border-white/[.08] dark:bg-white/[.025]">
-        <div className="flex items-center justify-between"><span className="font-display text-sm font-bold">{memeName}</span><Trophy className="h-4 w-4 text-[#2E7CF6]" /></div>
-        <div className="mt-3 flex items-end gap-3"><strong className="font-display text-2xl font-black tabular-nums">{priceLabel(memeRegistry?.priceUsd ?? null)}</strong><span className="pb-1 text-xs text-zinc-500">BaseStonk price now</span></div>
+      <div className="min-w-0 rounded-2xl border border-black/[.07] bg-black/[.025] p-4 dark:border-white/[.08] dark:bg-white/[.025]">
+        <div className="flex items-center justify-between gap-2"><span className="min-w-0 font-display text-sm font-bold">{memeName}</span><Trophy className="h-4 w-4 shrink-0 text-[#2E7CF6]" /></div>
+        <div className="mt-3 flex flex-wrap items-end gap-2"><strong className="font-display text-2xl font-black tabular-nums">{priceLabel(memeRegistry?.priceUsd ?? null)}</strong><span className="pb-1 text-xs text-zinc-500">BaseStonk price now</span></div>
         <p className="mt-1 text-xs tabular-nums text-zinc-600 dark:text-zinc-300">
           {memeRegistry
             ? `Liquidity ${usdLabel(memeRegistry.liquidityUsd)} · ${memeRegistry.holders === null ? "holders n/a" : `${memeRegistry.holders.toLocaleString("en-US")} holders`} · 24h volume ${usdLabel(memeRegistry.volume24hUsd)}`
@@ -107,9 +107,9 @@ export function ArenaPreMatchBriefing({
             : "No Meme Cup record yet"}
         </p>
       </div>
-      <div className="rounded-2xl border border-black/[.07] bg-black/[.025] p-4 dark:border-white/[.08] dark:bg-white/[.025]">
-        <div className="flex items-center justify-between"><span className="font-display text-sm font-bold">{oppName}</span><Trophy className="h-4 w-4 text-[#2E7CF6]" /></div>
-        <div className="mt-3 flex items-end gap-3"><strong className="font-display text-2xl font-black tabular-nums">{arenaDisplaySymbol(clash.opponentSymbol)}</strong><span className="pb-1 text-xs text-zinc-500">{clash.opponentKind === "stock" ? "Stock · Coinbase NAV" : "Meme · BaseStonk"}</span></div>
+      <div className="min-w-0 rounded-2xl border border-black/[.07] bg-black/[.025] p-4 dark:border-white/[.08] dark:bg-white/[.025]">
+        <div className="flex items-center justify-between gap-2"><span className="min-w-0 font-display text-sm font-bold">{oppName}</span><Trophy className="h-4 w-4 shrink-0 text-[#2E7CF6]" /></div>
+        <div className="mt-3 flex flex-wrap items-end gap-2"><strong className="min-w-0 break-all font-display text-2xl font-black">{arenaDisplaySymbol(clash.opponentSymbol)}</strong><span className="pb-1 text-xs text-zinc-500">{clash.opponentKind === "stock" ? "Stock · Coinbase NAV" : "Meme · BaseStonk"}</span></div>
         <p className="mt-1 text-xs tabular-nums text-zinc-600 dark:text-zinc-300">
           {clash.opponentKind === "stock"
             ? "Priced from the Coinbase NAV snapshot at window start and window end."

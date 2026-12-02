@@ -270,7 +270,7 @@ export function StockFixtureCard({
   }
 
   return (
-    <div className="relative flex h-full flex-col">
+    <div className="group relative flex h-full min-w-0 flex-col">
       <Link
         href={`/stocks/match/${fixture.fixtureId}`}
         className={cn(
@@ -279,9 +279,9 @@ export function StockFixtureCard({
           status === "forfeit" && "!border-amber-500/40"
         )}
       >
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex min-h-11 flex-wrap items-center justify-between gap-2 pr-12">
           <span className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500 dark:text-zinc-500">
-            <span className="inline-flex items-center gap-2">{roundLabel}<CommentaryBadge selected={fixture.commentarySelected} voided={fixture.voided} /></span>
+            <span className="inline-flex items-center gap-2"><span title={roundLabel} aria-label={roundLabel}>Stocks · Round {fixture.matchdayIndex + 1}</span><CommentaryBadge selected={fixture.commentarySelected} voided={fixture.voided} /></span>
           </span>
           <StatusPill status={status} kickoffMs={pillMs} />
         </div>
@@ -314,7 +314,7 @@ export function StockFixtureCard({
           </p>
         )}
       </Link>
-      <div className="mt-2 flex justify-end"><WatchButton marketId={fixtureWatchKey("stocks", fixture.seasonId, fixture.fixtureId)} label={`${fixture.home.name} vs ${fixture.away.name}`} compact /></div>
+      <div className="absolute right-3 top-3"><WatchButton marketId={fixtureWatchKey("stocks", fixture.seasonId, fixture.fixtureId)} label={`${fixture.home.name} vs ${fixture.away.name}`} compact /></div>
       {stakable && (
         <div className="mt-2 px-1">
           <QuickStakeChips outcomes={quickOutcomes} bettingOpen onPick={openQuickStake} league="stocks" />

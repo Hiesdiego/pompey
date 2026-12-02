@@ -73,6 +73,9 @@ import { scoreFromSnapshot } from "@tickr/shared/matchScore";
 import { roundPctLikeOracle } from "./format";
 import { BACKEND_API_URL } from "./contracts";
 import { formatUtcDateTime } from "./utcTime";
+import type { ArenaCupRoundId } from "./arenaCupRounds";
+export type { ArenaCupRoundId } from "./arenaCupRounds";
+export { cupRoundLabel } from "./arenaCupRounds";
 
 // ── factory address ─────────────────────────────────────────────────
 
@@ -274,25 +277,6 @@ export interface RegistryMeme {
 
 export type ClashStatus = "upcoming" | "inplay" | "settled" | "voided";
 
-/** Cup round ids, mirroring ArenaRoundId in the backend cup service. */
-export type ArenaCupRoundId = "R32" | "R16" | "QF" | "SF" | "F";
-
-/** Human label for a cup round id, for titles and pills. */
-export function cupRoundLabel(round: ArenaCupRoundId): string {
-  switch (round) {
-    case "R32":
-      return "Round of 32";
-    case "R16":
-      return "Round of 16";
-    case "QF":
-      return "Quarter-final";
-    case "SF":
-      return "Semi-final";
-    case "F":
-      return "Final";
-  }
-}
-
 /**
  * Cup link on a clash that belongs to a Weekly Meme Cup tie.
  * Correction in the v2 rebase: the old frontend typed round as a
@@ -429,6 +413,7 @@ export interface RankingSide {
 
 /** One tie in the current cup bracket. */
 export interface CupTie {
+  round?: ArenaCupRoundId;
   tieIndex: number;
   seedA: number | null;
   seedB: number | null;
@@ -442,6 +427,7 @@ export interface CupTie {
 /** One round in the current cup bracket. */
 export interface CupRound {
   round: number;
+  roundId?: ArenaCupRoundId;
   ties: CupTie[];
 }
 
@@ -450,6 +436,7 @@ export interface CupBracket {
   id: string | number;
   weekStart: string;
   status: string;
+  bracketSize?: number | null;
   rounds: CupRound[];
 }
 

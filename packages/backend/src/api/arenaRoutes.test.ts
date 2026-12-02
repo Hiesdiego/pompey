@@ -12,13 +12,14 @@ const opponent = `0x${"44".repeat(20)}`;
 
 test("Arena API supplies dates, hydrated sides and usable bracket rounds", async () => {
   const { buildArenaRouter } = await import("./arenaRoutes.js");
-  const cup = { id: "cup", weekKey: "2026-11-23", status: "completed", champion: address,
+  let round = "F";
+  const cup = { id: "cup", weekKey: "2026-11-23", status: "completed", bracketSize: 16, champion: address,
     championSymbol: "MEME", runnerUp: opponent, runnerUpSymbol: "OTHER" };
   const deps = {
     registry: { getMemes: () => [{ address, symbol: "MEME", name: "My Meme", logoUrl: "https://example.com/logo.png", imageUrl: null }] },
     reader: {}, ratings: { getRankings: async () => ({ rankings: [{ address, symbol: "MEME", titles: 2 }] }) },
     cupService: { getCups: async () => [cup], getCurrentCup: async () => ({ cup, ties: [{
-      round: "F", tieIndex: 0, memeA: address, symbolA: "MEME", memeB: opponent, symbolB: "OTHER", winner: address, status: "won",
+      round, tieIndex: 0, memeA: address, symbolA: "MEME", memeB: opponent, symbolB: "OTHER", winner: address, status: "won",
     }] }) },
   } as unknown as Parameters<typeof buildArenaRouter>[0];
   const app = express(); app.use(buildArenaRouter(deps));
@@ -34,11 +35,16 @@ test("Arena API supplies dates, hydrated sides and usable bracket rounds", async
     assert.equal(history.data.cups[0].champion.logoUrl, "https://example.com/logo.png");
     assert.equal(history.data.cups[0].runnerUp.name, "OTHER");
     const current = await (await fetch(`${origin}/api/arena/cups/current`)).json() as {
-      data: { cup: { rounds: Array<{ round: number; ties: Array<{ memeA: { address: string }; status: string }> }> } };
+      data: { cup: { rounds: Array<{ round: number; roundId: string; ties: Array<{ memeA: { address: string }; status: string }> }> } };
     };
     assert.equal(current.data.cup.rounds[0].round, 0);
+    assert.equal(current.data.cup.rounds[0].roundId, "F");
     assert.equal(current.data.cup.rounds[0].ties[0].memeA.address, address);
     assert.equal(current.data.cup.rounds[0].ties[0].status, "settled");
+    round = "R16";
+    const partial = await (await fetch(`${origin}/api/arena/cups/current`)).json() as typeof current;
+    assert.equal(partial.data.cup.rounds.length, 1);
+    assert.equal(partial.data.cup.rounds[0].roundId, "R16");
     const rankings = await (await fetch(`${origin}/api/arena/rankings`)).json() as {
       data: { rankings: Array<{ titles: number; name: string }> };
     };

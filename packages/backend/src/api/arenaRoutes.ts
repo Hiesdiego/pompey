@@ -319,6 +319,7 @@ export function buildArenaRouter(deps: ArenaApiDeps): Router {
         .filter((round) => byRound.has(round))
         .map((round, index) => ({
           round: index,
+          roundId: round,
           ties: (byRound.get(round) ?? []).sort((a, b) => a.tieIndex - b.tieIndex).map((tie) => ({
             ...tie, memeA: side(tie.memeA, tie.symbolA), memeB: side(tie.memeB, tie.symbolB),
             status: ["won", "bye", "advanced_double_void"].includes(tie.status) ? "settled" : tie.status === "live" ? "inplay" : tie.status === "void_replay" ? "voided" : "upcoming",

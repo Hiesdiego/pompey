@@ -61,6 +61,7 @@ import { cn } from "../lib/cn";
 import {
   arenaClashQuestionFor,
   arenaDisplaySymbol,
+  cupRoundLabel,
   clashScoreline,
   settledClashScoreline,
   isBlitzWindow,
@@ -138,12 +139,12 @@ export function MemeClashCard({ clash }: { clash: ClashSummary }) {
   const finalScore = settledClashScoreline(clash);
   const centreScore = status === "inplay" ? liveScore : status === "settled" ? finalScore : null;
   const showCentreScore = (status === "inplay" || status === "settled") && centreScore !== null;
-  const cardLabel = `Memes · Clash${clash.cupTie && clash.cup ? ` · Cup Round ${clash.cup.round + 1}` : ""}`;
+  const cardLabel = `Memes · Clash${clash.cupTie && clash.cup ? ` · ${cupRoundLabel(clash.cup.round)}` : ""}`;
   const memePct = status === "inplay" ? clash.liveMemeMovePct : clash.memeMovePct;
   const oppPct = status === "inplay" ? clash.liveOppMovePct : clash.oppMovePct;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-w-0 flex-col">
       <Link
         href={`/arena/clash/${clash.id}`}
         className={cn(
@@ -151,7 +152,7 @@ export function MemeClashCard({ clash }: { clash: ClashSummary }) {
           status === "inplay" && "!border-red-500/40 shadow-[0_0_24px_rgba(239,68,68,.12)]"
         )}
       >
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500 dark:text-zinc-500">
             {cardLabel}
           </span>
