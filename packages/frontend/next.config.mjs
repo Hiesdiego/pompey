@@ -6,6 +6,9 @@ const backendApiUrl = (process.env.BACKEND_API_URL || "https://tickr-backend-ke9
 
 const nextConfig = {
   reactStrictMode: true,
+  outputFileTracingIncludes: {
+    "/api/social/og/match/*": ["./public/fonts/*.ttf", "./public/stock-logos/*.{png,svg}"],
+  },
   env: {
     NEXT_PUBLIC_SW_BUILD: swBuildId,
   },

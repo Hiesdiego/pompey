@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 import { tickrWordmark } from "./_wordmark";
 import { OG_WIDTH, OG_HEIGHT } from "./_shared";
 
-export function Card({ children, gold = false }: { children: ReactNode; gold?: boolean }) {
-  return <div style={{ width: OG_WIDTH, height: OG_HEIGHT, display: "flex", flexDirection: "column", justifyContent: "space-between", padding: 52, color: "#fff", fontFamily: "system-ui, sans-serif", background: gold ? "radial-gradient(ellipse at 90% 10%, #73501b 0%, #231d12 45%, #090b10 100%)" : "radial-gradient(ellipse at 90% 10%, #174c91 0%, #101e3a 45%, #070c18 100%)", border: `2px solid ${gold ? "#a88138" : "#294d7b"}`, position: "relative", overflow: "hidden" }}>
+export function Card({ children, gold = false, fontFamily = "system-ui, sans-serif" }: { children: ReactNode; gold?: boolean; fontFamily?: string }) {
+  return <div style={{ width: OG_WIDTH, height: OG_HEIGHT, display: "flex", flexDirection: "column", justifyContent: "space-between", padding: 52, color: "#fff", fontFamily, background: gold ? "radial-gradient(ellipse at 90% 10%, #73501b 0%, #231d12 45%, #090b10 100%)" : "radial-gradient(ellipse at 90% 10%, #174c91 0%, #101e3a 45%, #070c18 100%)", border: `2px solid ${gold ? "#a88138" : "#294d7b"}`, position: "relative", overflow: "hidden" }}>
     <div style={{ position: "absolute", right: -110, top: 100, width: 560, height: 560, borderRadius: 999, border: `1px solid ${gold ? "#a8813855" : "#589aff33"}`, display: "flex" }} />
     <div style={{ position: "absolute", right: -50, top: 160, width: 440, height: 440, borderRadius: 999, border: `1px solid ${gold ? "#a8813855" : "#589aff33"}`, display: "flex" }} />
     {children}

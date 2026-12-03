@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { DocsShell } from "../../components/DocsShell";
 import { docs, getDoc } from "../../lib/content";
 
-const docsUrl = (process.env.NEXT_PUBLIC_DOCS_URL || "https://docs.tickrbase.top").replace(/\/$/, "");
+import { docsImage, docsUrl, jsonLd } from "../../lib/seo";
 
 export function generateStaticParams() { return docs.map(d => ({ slug: d.slug.split("/") })); }
 
@@ -13,14 +13,14 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   if (!doc) return {};
   const title = `${doc.title} | Tickr Docs`;
   const url = `${docsUrl}/${doc.slug}`;
-  const description = `${doc.description} Explore ${doc.sections.slice(0, 2).map(section => section.title.toLowerCase()).join(" and ")} in the official Tickr guide.`;
+  const description = doc.description;
   return {
     title: doc.title,
     description,
     keywords: ["Tickr", "Tickr docs", doc.title, doc.group, ...doc.sections.map(section => section.title)],
     alternates: { canonical: url },
-    openGraph: { type: "article", url, siteName: "Tickr Docs", title, description, images: [{ url: `${docsUrl}/opengraph-image`, width: 1200, height: 630, alt: "Tickr documentation" }] },
-    twitter: { card: "summary_large_image", title, description, images: [`${docsUrl}/opengraph-image`] },
+    openGraph: { type: "article", url, siteName: "Tickr Docs", locale: "en_US", title, description, images: [docsImage] },
+    twitter: { card: "summary_large_image", site: "@tickrbase", title, description, images: [docsImage] },
   };
 }
 
@@ -28,18 +28,36 @@ export default async function DocPage({ params }: { params: Promise<{ slug: stri
   const doc = getDoc((await params).slug.join("/"));
   if (!doc) notFound();
   const index = docs.findIndex(d => d.slug === doc.slug);
+  const url = `${docsUrl}/${doc.slug}`;
   const structuredData = {
     "@context": "https://schema.org",
-    "@type": "Article",
-    headline: doc.title,
-    description: doc.description,
-    mainEntityOfPage: `${docsUrl}/${doc.slug}`,
-    inLanguage: "en",
-    author: { "@type": "Organization", name: "Tickr" },
-    publisher: { "@type": "Organization", name: "Tickr", url: "https://tickrbase.top" },
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "@id": `${url}#article`,
+        headline: doc.title,
+        description: doc.description,
+        url,
+        mainEntityOfPage: url,
+        inLanguage: "en",
+        image: docsImage.url,
+        articleSection: doc.group,
+        isPartOf: { "@id": `${docsUrl}/#website` },
+        author: { "@type": "Organization", name: "Tickr", url: "https://tickrbase.top" },
+        publisher: { "@id": "https://tickrbase.top/#organization" },
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": `${url}#breadcrumb`,
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Docs", item: docsUrl },
+          { "@type": "ListItem", position: 2, name: doc.title, item: url },
+        ],
+      },
+    ],
   };
   return <DocsShell><div className="doc-layout"><article className="article">
-    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, "\\u003c") }} />
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(structuredData) }} />
     <div className="breadcrumbs"><Link href="/">Docs</Link><span>›</span><span>{doc.group}</span><span>›</span><span style={{ color: "#bdcce0" }}>{doc.title}</span></div>
     <h1>{doc.title}</h1><p className="article-lead">{doc.description}</p><div className="article-meta">{doc.readTime} read · Tickr documentation</div>
     {doc.sections.map(section => <section id={section.id} key={section.id}><h2>{section.title}</h2>

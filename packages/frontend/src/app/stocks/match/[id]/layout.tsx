@@ -7,6 +7,7 @@ interface StockFixtureMetadata {
   home?: { name: string } | null;
   away?: { name: string } | null;
   settled?: boolean;
+  voided?: boolean;
   homeGoals?: number | null;
   awayGoals?: number | null;
 }
@@ -23,13 +24,16 @@ export async function generateMetadata({
 
   try {
     const res = isNumericId(id)
-      ? await fetch(`${backendUrl()}/api/stocks/fixtures/${id}`, { next: { revalidate: 60 } })
+      ? await fetch(`${backendUrl()}/api/stocks/fixtures/${id}`, { next: { revalidate: 60 }, signal: AbortSignal.timeout(5000) })
       : null;
     if (res?.ok) {
       const fixture = (await res.json()) as StockFixtureMetadata;
       if (fixture.home && fixture.away) {
         title = `${fixture.home.name} vs ${fixture.away.name} — TICKR`;
-        if (fixture.settled) {
+        if (fixture.voided) {
+          title = `${fixture.home.name} vs ${fixture.away.name} — Voided — TICKR`;
+          description = "This stock fixture was voided. Stakes are eligible for refunds.";
+        } else if (fixture.settled) {
           const score = fixture.homeGoals != null && fixture.awayGoals != null
             ? `${fixture.homeGoals}–${fixture.awayGoals}`
             : "FT";
@@ -47,11 +51,11 @@ export async function generateMetadata({
 
   const safeId = encodeURIComponent(id);
   const ogTitle = title.replace(/\s+—\s+TICKR$/, "");
-  const ogImage = `${site}/api/social/og/match/${safeId}?league=stocks&v=2&title=${encodeURIComponent(ogTitle)}`;
+  const ogImage = `${site}/api/social/og/match/${safeId}?league=stocks&v=3&title=${encodeURIComponent(ogTitle)}`;
   const url = `${site}/stocks/match/${safeId}`;
 
   return {
-    title,
+    title: { absolute: title },
     description,
     openGraph: {
       title,
