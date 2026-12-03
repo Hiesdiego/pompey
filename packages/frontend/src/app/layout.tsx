@@ -9,7 +9,7 @@ import { OnboardingGate } from "../components/OnboardingGate";
 import { PwaRegister } from "../components/PwaRegister";
 import { ToastViewport } from "../components/Toast";
 import { WatchAlertMonitor } from "../components/WatchAlertMonitor";
-import { YearWrapBanner } from "../components/YearWrapBanner";
+import { RecapProvider } from "../components/RecapProvider";
 import { Analytics } from "@vercel/analytics/next";
 import { siteUrl } from "../lib/siteUrl";
 
@@ -104,9 +104,9 @@ export default function RootLayout({
         <ThemeProvider>
           <PwaRegister />
           <Providers>
+            <RecapProvider>
             <Header />
             <main className="app-page-shell mx-auto min-h-[70vh] max-w-6xl animate-page-in px-4 py-6">
-              <YearWrapBanner />
               {children}
             </main>
             <Footer />
@@ -114,6 +114,7 @@ export default function RootLayout({
             <OnboardingGate />
             <ToastViewport />
             <WatchAlertMonitor />
+            </RecapProvider>
           </Providers>
         </ThemeProvider>
         <Analytics />

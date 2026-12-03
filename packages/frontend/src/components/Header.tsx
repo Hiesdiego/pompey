@@ -23,6 +23,7 @@ import { useTheme } from "./ThemeProvider";
 import { formatTick } from "../lib/format";
 import { cn } from "../lib/cn";
 import { CampaignBanner } from "./CampaignBanner";
+import { useRecap } from "./RecapProvider";
 
 type HeaderLink = { href: string; label: string; primary?: boolean; bottomNav?: boolean; pink?: boolean };
 
@@ -165,6 +166,7 @@ function FaucetButton({ inMenu = false }: { inMenu?: boolean }) {
 
 function WalletAddressButton() {
   const { playerAddress, authenticated, logout } = useTickr();
+  const { campaign, openRecap } = useRecap();
   const { profile } = useMyProfile();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -229,6 +231,7 @@ function WalletAddressButton() {
                 <UserRound className="h-4 w-4 text-[#2E7CF6]" /> View profile
               </Link>
             )}
+            {campaign?.visible && <button type="button" onClick={() => { setOpen(false); openRecap(); }} className="btn-secondary mt-2 flex w-full justify-center">View your 2026 recap</button>}
             <Link href="/settings" onClick={() => setOpen(false)} className="btn-secondary mt-2 flex w-full justify-center">Spending controls</Link>
             <div className="my-2 border-t border-black/5 dark:border-white/10 md:hidden" />
             <div className="space-y-1 md:hidden">

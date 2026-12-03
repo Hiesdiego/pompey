@@ -1,11 +1,21 @@
-/** Campaign times are explicit West Africa Time (UTC+1), independent of host time. */
+/** Explicit offsets keep the schedule independent of host time. Launch is UTC;
+ * the existing WAT closing time and annual activity boundaries are preserved. */
 export const WRAP = {
   year: 2026,
-  opensAt: "2026-12-15T00:00:00+01:00",
+  opensAt: "2026-12-04T00:00:00Z",
   closesAt: "2027-01-08T00:00:00+01:00",
   startsAt: "2026-01-01T00:00:00+01:00",
   endsAt: "2027-01-01T00:00:00+01:00",
 } as const;
+
+function campaignTime(timestamp: string) {
+  const date = new Date(timestamp);
+  const day = date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" });
+  return `${day} at ${time} UTC`;
+}
+
+export const WRAP_AVAILABILITY = `Available from ${campaignTime(WRAP.opensAt)} until ${campaignTime(WRAP.closesAt)}.`;
 
 export function wrapIsVisible(now = Date.now()) {
   return now >= Date.parse(WRAP.opensAt) && now < Date.parse(WRAP.closesAt);
@@ -13,6 +23,12 @@ export function wrapIsVisible(now = Date.now()) {
 
 export function wrapCutoff(now = Date.now()) {
   return new Date(Math.min(now, Date.parse(WRAP.endsAt))).toISOString();
+}
+
+/** Reuse a login's expiry across navigation; an expired badge never restarts. */
+export function recapBadgeWindow(existingDeadline: number | undefined, now = Date.now()) {
+  const deadline = existingDeadline ?? now + 30_000;
+  return { deadline, remaining: Math.max(0, Math.min(30_000, deadline - now)) };
 }
 
 export const WRAP_FORMATS: Record<number, string> = {

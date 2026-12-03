@@ -169,6 +169,11 @@ async function main(): Promise<void> {
   addPerformance(stockConfig.contracts.predictionPool, "stocks", "fixture", stockConfig.leaderboard.scanStartBlock);
   addPerformance(stockMarketConfig.factoryAddress, "stocks", "market", stockMarketConfig.factoryDeployBlock);
   addPerformance(arenaConfig.factoryAddress, "memes", "clash", arenaConfig.factoryDeployBlock);
+  if (config.cup.enabled) {
+    for (const address of new Set([config.cup.pool, config.cup.matchPool])) {
+      if (/^0x[0-9a-f]{40}$/i.test(address)) performanceSources.push({ address, league: "cup", kind: "cup", fromBlock: 0n, registry: config.cup.registry });
+    }
+  }
   const performanceIndexer = new PerformanceIndexer(db, publicClient, config.chainEnv === "mainnet" ? 8453 : 84532, performanceSources);
 
   const cupCommentary = cupLifecycle ? new CupCommentary(cupLifecycle, cupPriceFeed, db) : null;

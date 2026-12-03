@@ -2,7 +2,16 @@ import { decodeEventLog, parseAbi, type Address, type PublicClient } from "viem"
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logger } from "../lib/logger.js";
 
-export interface PerformanceSource { address: Address; league: "crypto" | "stocks" | "memes"; kind: "fixture" | "market" | "clash"; fromBlock: bigint }
+export interface PerformanceSource { address: Address; league: "crypto" | "stocks" | "memes" | "cup"; kind: "fixture" | "market" | "clash" | "cup"; fromBlock: bigint; registry?: Address }
+const CUP_EVENTS = parseAbi([
+  "event MatchStaked(uint16 indexed matchId,address indexed player,uint8 side,uint256 amount)",
+  "event SpreadStaked(uint256 indexed spreadId,address indexed player,uint8 side,uint256 amount)",
+  "event OutrightStaked(uint16 indexed teamId,address indexed player,uint256 amount)",
+  "event MatchPoolSettled(uint16 indexed matchId,uint16 indexed winner,uint256 totalPool)",
+  "event SpreadSettled(uint256 indexed spreadId,bool covered,uint256 totalPool)",
+  "event OutrightSettled(uint16 indexed champion,uint256 totalPool)",
+]);
+const CUP_MATCH = parseAbi(["function getMatch(uint16) view returns ((uint16 teamA,uint16 teamB,uint16 feederA,uint16 feederB,uint16 winner,uint64 kickoffTimestamp,uint64 endTimestamp,uint8 state,int16 goalsA,int16 goalsB))"]);
 const FACTORY_EVENTS = parseAbi([
   "event MarketStaked(uint256 indexed marketId, address indexed user, uint256 outcome, uint256 amount)",
   "event ClashStaked(uint256 indexed clashId, address indexed user, uint256 outcome, uint256 amount)",
@@ -31,6 +40,7 @@ const STOCK_POOL_ABI = parseAbi(["function pools(uint256) view returns (uint256 
 export class PerformanceIndexer {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy = false;
+  private deployments = new Map<string, bigint>();
   constructor(private db: SupabaseClient | null, private client: PublicClient, private chainId: number, private sources: PerformanceSource[]) {}
   start() {
     if (!this.db || !this.sources.length) return;
@@ -52,21 +62,59 @@ export class PerformanceIndexer {
   }
   private async scan(source: PerformanceSource, target: bigint) {
     const address = source.address.toLowerCase();
-    const { data, error } = await this.db!.from("performance_watermarks").select("last_block").eq("chain_id", this.chainId).eq("contract_address", address).maybeSingle();
+    const { data, error } = await this.db!.from("performance_watermarks").select("last_block,history_complete,scan_from_block").eq("chain_id", this.chainId).eq("contract_address", address).maybeSingle();
     if (error) throw error;
-    let from = data ? BigInt(data.last_block) + 1n : source.fromBlock;
+    // Discover actual deployment, including legacy contracts. A configured scan
+    // start belonging to a newer factory must never hide an older pool's history.
+    let deployment = data?.history_complete && data.scan_from_block !== null ? BigInt(data.scan_from_block) : this.deployments.get(address);
+    if (deployment === undefined) {
+      const code = await this.client.getBytecode({ address: source.address, blockNumber: target });
+      if (!code || code === "0x") throw new Error("Performance source is not deployed on this chain");
+      let low = 0n, high = target;
+      while (low < high) {
+        const mid = (low + high) / 2n;
+        const historical = await this.client.getBytecode({ address: source.address, blockNumber: mid });
+        if (historical && historical !== "0x") high = mid; else low = mid + 1n;
+      }
+      deployment = low;
+      this.deployments.set(address, deployment);
+    }
+    let from = data?.history_complete ? BigInt(data.last_block) + 1n : deployment;
     // At most 4 bounded log reads per source per pass, even during backfill.
     for (let pass = 0; pass < 4 && from <= target; pass++) {
       const to = from + 899n < target ? from + 899n : target;
       const logs = await this.client.getLogs({ address: source.address, fromBlock: from, toBlock: to });
       for (const log of logs) {
         let decoded;
-        try { decoded = decodeEventLog({ abi: source.kind === "fixture" ? POOL_EVENTS : FACTORY_EVENTS, data: log.data, topics: log.topics, strict: false }); } catch { continue; }
+        try { decoded = decodeEventLog({ abi: source.kind === "cup" ? CUP_EVENTS : source.kind === "fixture" ? POOL_EVENTS : FACTORY_EVENTS, data: log.data, topics: log.topics, strict: false }); } catch { continue; }
         const args = decoded.args as Record<string, unknown>;
         const id = String(args.marketId ?? args.clashId ?? args.fixtureId);
         const season = String(args.seasonId ?? "0");
         const event = decoded.eventName;
         const timestamp = new Date(Number((await this.client.getBlock({ blockNumber: log.blockNumber! })).timestamp) * 1000).toISOString();
+        if (source.kind === "cup") {
+          const kind = event.startsWith("Match") ? "match" : event.startsWith("Spread") ? "spread" : "outright";
+          const cupId = String(args.matchId ?? args.spreadId ?? 0);
+          const cupIdentity = { chain_id: this.chainId, contract_address: address, season_id: `cup:${kind}`, market_id: cupId };
+          let table: string, row: object, conflict: string;
+          if (event.endsWith("Staked")) {
+            table = "performance_stakes"; conflict = "chain_id,tx_hash,log_index";
+            row = { ...cupIdentity, tx_hash: log.transactionHash, log_index: log.logIndex, league: "cup", kind: `cup_${kind}`, wallet: String(args.player).toLowerCase(), outcome: Number(args.side ?? args.teamId), amount_tick: String(args.amount), created_at: timestamp };
+          } else {
+            let outcome = Number(args.champion);
+            if (kind === "spread") outcome = args.covered ? 0 : 1;
+            if (kind === "match") {
+              if (!source.registry) throw new Error("Cup registry is required");
+              const match = await this.client.readContract({ address: source.registry, abi: CUP_MATCH, functionName: "getMatch", args: [Number(args.matchId)], blockNumber: log.blockNumber! });
+              outcome = Number(args.winner) === match.teamA ? 0 : 1;
+            }
+            table = "performance_results"; conflict = "chain_id,contract_address,season_id,market_id";
+            row = { ...cupIdentity, state: "resolved", winner_bitmap: (1n << BigInt(outcome)).toString(), payout_per_share: null, gross_pool: String(args.totalPool), winning_total: "0", resolved_at: timestamp };
+          }
+          const { error: cupError } = await this.db!.from(table).upsert(row, { onConflict: conflict });
+          if (cupError) throw cupError;
+          continue;
+        }
         const identity = { chain_id: this.chainId, contract_address: address, season_id: season, market_id: id };
         const save = async (table: string, row: object, onConflict: string) => {
           const { error: writeError } = await this.db!.from(table).upsert(row, { onConflict });
@@ -97,7 +145,8 @@ export class PerformanceIndexer {
           await save("performance_results", { ...identity, state: voided ? "voided" : "resolved", winner_bitmap: bitmap.toString(), payout_per_share: perShare, gross_pool: gross.toString(), winning_total: winning.toString(), resolved_at: timestamp }, "chain_id,contract_address,season_id,market_id");
         }
       }
-      const { error: watermarkError } = await this.db!.from("performance_watermarks").upsert({ chain_id: this.chainId, contract_address: address, last_block: to.toString(), target_block: target.toString(), updated_at: new Date().toISOString() }, { onConflict: "chain_id,contract_address" });
+      const scannedThrough = new Date(Number((await this.client.getBlock({ blockNumber: to })).timestamp) * 1000).toISOString();
+      const { error: watermarkError } = await this.db!.from("performance_watermarks").upsert({ chain_id: this.chainId, contract_address: address, last_block: to.toString(), target_block: target.toString(), history_complete: true, scan_from_block: deployment.toString(), scanned_through: scannedThrough, updated_at: new Date().toISOString() }, { onConflict: "chain_id,contract_address" });
       if (watermarkError) throw watermarkError;
       from = to + 1n;
     }

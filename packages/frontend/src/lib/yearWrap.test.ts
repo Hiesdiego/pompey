@@ -1,11 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildYearWrap, wrapCutoff, wrapIsVisible, WRAP, type WrapStake } from "./yearWrap";
+import { buildYearWrap, wrapCutoff, wrapIsVisible, recapBadgeWindow, WRAP, WRAP_AVAILABILITY, type WrapStake } from "./yearWrap";
 
 const now = Date.parse("2027-01-05T12:00:00+01:00");
+test("login badge expires after 30 seconds and navigation does not restart it", () => {
+  const first = recapBadgeWindow(undefined, 1000);
+  assert.equal(first.remaining, 30_000);
+  assert.equal(recapBadgeWindow(first.deadline, 30_000).remaining, 1000);
+  assert.equal(recapBadgeWindow(first.deadline, 31_000).remaining, 0);
+  assert.equal(recapBadgeWindow(first.deadline, 90_000).remaining, 0);
+});
 function row(overrides: Partial<WrapStake> = {}): WrapStake {
   return { season_id: 1, market_id: "1", template_id: 0, outcome: 0, block_timestamp: "2026-12-01T12:00:00Z", markets: { state: "resolved", winner_bitmap: "1", resolved_at: "2026-12-02T12:00:00Z" }, ...overrides };
 }
+
+test("launch is December 4 at midnight UTC, not midnight WAT", () => {
+  assert.equal(Date.parse(WRAP.opensAt), Date.parse("2026-12-04T00:00:00Z"));
+  assert.equal(wrapIsVisible(Date.parse("2026-12-04T00:00:00+01:00")), false);
+  assert.equal(wrapIsVisible(Date.parse("2026-12-03T23:59:59.999Z")), false);
+  assert.equal(wrapIsVisible(Date.parse("2026-12-04T00:00:00Z")), true);
+  assert.equal(WRAP_AVAILABILITY, "Available from 4 December 2026 at 00:00 UTC until 7 January 2027 at 23:00 UTC.");
+});
 
 test("campaign includes all January 7 in WAT, and closes exactly at January 8", () => {
   assert.equal(wrapIsVisible(Date.parse(WRAP.opensAt) - 1), false);
