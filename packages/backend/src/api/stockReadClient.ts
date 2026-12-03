@@ -281,6 +281,10 @@ export class StockChainReader {
    * forfeitWin and the forfeiting team one forfeitLoss. Callers that
    * need table-level counts should aggregate this over settled fixtures.
    */
+  getCachedStockFixtureResult(seasonId: bigint, fixtureId: bigint): StockFixtureResult | null {
+    return this.fixtureResults.getCached(seasonId, fixtureId);
+  }
+
   async getStockFixtureResult(seasonId: bigint, fixtureId: bigint): Promise<StockFixtureResult | null> {
     // A completed match must not wait for an unrelated season-wide getLogs scan.
     const result = await this.fixtureResults.get(seasonId, fixtureId);

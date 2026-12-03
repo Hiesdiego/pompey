@@ -154,6 +154,19 @@ function serializeStockFixture(f: StockFixtureView, opts: SerializeStockFixtureO
 export function buildStockRouter(deps: StockApiDeps): Router {
   const router = Router();
   router.use(stockRateLimit());
+  // One background pass at a time, including when multiple clients poll.
+  let resultsRefreshing = false;
+  const refreshResults = async (fixtures: StockFixtureView[]) => {
+    if (resultsRefreshing) return;
+    resultsRefreshing = true;
+    try {
+      for (const f of fixtures) {
+        if (!f.settled || f.voided || deps.reader.getCachedStockFixtureResult(stockConfig.seasonId, f.fixtureId)) continue;
+        try { await deps.reader.getStockFixtureResult(stockConfig.seasonId, f.fixtureId); }
+        catch (err) { logger.warn("[api/stocks] background result read failed", { fixtureId: String(f.fixtureId), error: String(err) }); }
+      }
+    } finally { resultsRefreshing = false; }
+  };
   router.get("/api/stocks/price-history/:symbol", (req, res) => {
     const symbol = String(req.params.symbol).toUpperCase();
     const team = STOCK_TEAMS.find((t) => t.tokenSymbol.toUpperCase() === symbol || t.ticker === symbol);
@@ -185,32 +198,26 @@ export function buildStockRouter(deps: StockApiDeps): Router {
     const fixtures = deps.lifecycle.getFixtures();
     const scheduled = deps.lifecycle.getScheduledKickoffs();
     const out = [];
-    const rights = await deps.commentary?.rights().catch(() => new Set<string>());
+    const rights = deps.commentary?.cachedRights();
     for (const f of fixtures) {
       const forfeitingTeamId = forfeits.get(f.fixtureId.toString()) ?? null;
-      let homeGoals: number | null = null;
-      let awayGoals: number | null = null;
-      // Settled fixtures only: attach the recorded scoreline so cards
-      // show FT scores instead of "–". Unsettled fixtures need no chain
-      // read at all. getStockFixtureResult re-scans are watermarked, so
-      // this is cheap after the first call; a failed read falls back to
-      // the forfeit map and a null scoreline, never a 502 of the list.
-      if (f.settled) {
-        try {
-          const r = await deps.reader.getStockFixtureResult(stockConfig.seasonId, f.fixtureId);
-          if (r) {
-            homeGoals = r.homeGoals;
-            awayGoals = r.awayGoals;
-          }
-        } catch (err) {
-          logger.warn("[api/stocks] fixture result read failed, serving without scoreline", {
-            error: String(err),
-          });
-        }
+      // Lists never wait for RPC history scans. Each completed background
+      // read becomes available on the next poll, even if another read fails.
+      const result = deps.reader.getCachedStockFixtureResult(stockConfig.seasonId, f.fixtureId);
+      try {
+        out.push(serializeStockFixture(f, {
+          commentarySelected: rights?.has(String(f.fixtureId)),
+          forfeitingTeamId: result?.forfeit?.forfeitingTeamId ?? forfeitingTeamId,
+          voided: f.voided || result?.voided,
+          homeGoals: result?.homeGoals, awayGoals: result?.awayGoals,
+          scheduledKickoffMs: scheduled.get(f.fixtureId) ?? null,
+        }));
+      } catch (err) {
+        logger.warn("[api/stocks] skipping invalid fixture", { fixtureId: String(f.fixtureId), error: String(err) });
       }
-      out.push(serializeStockFixture(f, { commentarySelected: rights?.has(String(f.fixtureId)), forfeitingTeamId, voided: f.voided, homeGoals, awayGoals, scheduledKickoffMs: scheduled.get(f.fixtureId) ?? null }));
     }
     res.json(out);
+    void refreshResults(fixtures);
   });
 
   router.get("/api/stocks/fixtures/:id", async (req: Request, res: Response) => {

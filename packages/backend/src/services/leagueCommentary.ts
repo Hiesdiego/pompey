@@ -65,6 +65,12 @@ export class LeagueCommentary {
   }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
 
+  /** Fixture directories may show cached badges while assignments reconcile. */
+  cachedRights(): ReadonlySet<string> {
+    void this.rights().catch(error => logger.warn("[LeagueCommentary] rights refresh failed", { scope: this.options.scope, error: String(error) }));
+    return this.rightsCache?.ids ?? new Set<string>();
+  }
+
   /** The same persisted assignment drives both API cards and generation. */
   async rights(): Promise<Set<string>> {
     if (!this.ready || !this.db) return new Set();

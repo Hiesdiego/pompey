@@ -19,6 +19,10 @@ export class StockFixtureResultReader {
 
   constructor(private readonly client: PublicClient, private readonly contracts: { predictionPool: Address; matchRegistry: Address; resultEngine: Address }) {}
 
+  getCached(seasonId: bigint, fixtureId: bigint): StockFixtureResult | null {
+    return this.results.get(`${seasonId}:${fixtureId}`) ?? null;
+  }
+
   async get(seasonId: bigint, fixtureId: bigint): Promise<StockFixtureResult | null> {
     const key = `${seasonId}:${fixtureId}`;
     const cached = this.results.get(key);

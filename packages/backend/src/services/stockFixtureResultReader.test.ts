@@ -105,3 +105,15 @@ test("recent fixtures can be read through an RPC with pruned historical headers"
   assert.ok(await b.reader.get(1n, 34n));
   assert.ok(b.ranges[0][0] > 98000n);
 });
+
+
+test("list reads use only completed cached results without starting RPC requests", async () => {
+  const b = setup();
+  assert.equal(b.reader.getCached(1n, 34n), null);
+  assert.equal(b.reads.length, 0);
+  const result = await b.reader.get(1n, 34n);
+  const count = b.reads.length;
+  assert.equal(b.reader.getCached(1n, 34n), result);
+  assert.equal(b.reader.getCached(2n, 34n), null);
+  assert.equal(b.reads.length, count);
+});

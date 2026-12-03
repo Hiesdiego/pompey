@@ -4,6 +4,7 @@ import { scoreFromSnapshot, stockScoreFromSnapshot } from "@tickr/shared/matchSc
 
 import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { CalendarDays, ChevronLeft, ChevronRight, Table2 } from "lucide-react";
 import { api, type ApiFixture } from "../../lib/api";
@@ -58,9 +59,10 @@ function DayPager({ values, selected, onChange, stock = false }: { values: [numb
 }
 
 export default function FixturesPage() {
-  const [cryptoFixtures, setCryptoFixtures] = useState<ApiFixture[] | null>(null);
-  const [stockFixtures, setStockFixtures] = useState<StockApiFixture[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const cryptoQuery = useQuery({ queryKey: ["tickr", "fixtures"], queryFn: api.fixtures, refetchInterval: REFETCH_MS });
+  const stockQuery = useQuery({ queryKey: ["tickr", "stocks", "fixtures"], queryFn: stockApi.fixtures, refetchInterval: REFETCH_MS });
+  const cryptoFixtures = cryptoQuery.data;
+  const stockFixtures = stockQuery.data;
   const [filter, setFilter] = useState<LeagueFilter>("all");
   const [timelineDay, setTimelineDay] = useState(() => new Date().toISOString().slice(0, 10));
   const [cryptoDay, setCryptoDay] = useState<number | null>(null);
@@ -71,29 +73,11 @@ export default function FixturesPage() {
   const arenaClashes = useMemo(() => arenaClashesQuery.data?.clashes ?? [], [arenaClashesQuery.data]);
 
   useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      try {
-        const [crypto, stocks] = await Promise.all([api.fixtures(), stockApi.fixtures()]);
-        if (!alive) return;
-        setCryptoFixtures(crypto);
-        setStockFixtures(stocks);
-        // Default to the current round: the first round with a fixture
-        // still to play. A voided fixture is never settled, so it must
-        // be excluded here, or one voided fixture pins the page to its
-        // round forever (stock fixture 5, voided on Thanksgiving 2026,
-        // pinned the stocks view to round 1). If every fixture is
-        // settled or voided, fall back to the last round, not round 1.
-        setCryptoDay((value) => value ?? (crypto.find((f) => !f.settled && !f.voided)?.matchdayIndex ?? crypto[crypto.length - 1]?.matchdayIndex ?? 0));
-        setStockDay((value) => value ?? (stocks.find((f) => !f.settled && !f.voided)?.matchdayIndex ?? stocks[stocks.length - 1]?.matchdayIndex ?? 0));
-      } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
-      }
-    };
-    void load();
-    const timer = setInterval(() => void load(), REFETCH_MS);
-    return () => { alive = false; clearInterval(timer); };
-  }, []);
+    if (cryptoFixtures) setCryptoDay(value => value ?? (cryptoFixtures.find(f => !f.settled && !f.voided)?.matchdayIndex ?? cryptoFixtures.at(-1)?.matchdayIndex ?? 0));
+  }, [cryptoFixtures]);
+  useEffect(() => {
+    if (stockFixtures) setStockDay(value => value ?? (stockFixtures.find(f => !f.settled && !f.voided)?.matchdayIndex ?? stockFixtures.at(-1)?.matchdayIndex ?? 0));
+  }, [stockFixtures]);
 
   const cryptoDays = useMemo(() => {
     const groups = new Map<number, ApiFixture[]>();
@@ -110,13 +94,13 @@ export default function FixturesPage() {
     const groups = new Map<string, TimelineFixture[]>();
     for (const f of cryptoFixtures ?? []) { const day = dayKey(f); if (day) groups.set(day, [...(groups.get(day) ?? []), { kind: "crypto", fixture: f }]); }
     for (const f of stockFixtures ?? []) { const day = dayKey(f); if (day) groups.set(day, [...(groups.get(day) ?? []), { kind: "stocks", fixture: f }]); }
-    for (const c of arenaClashes) { const day = utcDayKey(new Date(c.windowStart * 1000).toISOString()); if (day) groups.set(day, [...(groups.get(day) ?? []), { kind: "memes", clash: c }]); }
+    for (const c of arenaClashes) { const day = utcDayKey(new Date(c.windowStart * 1000).toJSON()); if (day) groups.set(day, [...(groups.get(day) ?? []), { kind: "memes", clash: c }]); }
     return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, matches]) => [day, matches.sort((a, b) => (a.kind === "memes" ? a.clash.windowStart * 1000 : new Date(dayTime(a.fixture)).getTime()) - (b.kind === "memes" ? b.clash.windowStart * 1000 : new Date(dayTime(b.fixture)).getTime()))] as const);
   }, [cryptoFixtures, stockFixtures, arenaClashes]);
 
   const memeTimeline = useMemo(() => {
     const groups = new Map<string, ClashSummary[]>();
-    for (const c of arenaClashes) { const day = utcDayKey(new Date(c.windowStart * 1000).toISOString()); if (day) groups.set(day, [...(groups.get(day) ?? []), c]); }
+    for (const c of arenaClashes) { const day = utcDayKey(new Date(c.windowStart * 1000).toJSON()); if (day) groups.set(day, [...(groups.get(day) ?? []), c]); }
     return [...groups.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([day, list]) => [day, [...list].sort((a, b) => b.windowStart - a.windowStart)] as const);
   }, [arenaClashes]);
 
@@ -125,38 +109,42 @@ export default function FixturesPage() {
   // so fetch snapshots for every live or settled crypto fixture it can show.
   const scoreFixtures = (filter === "all" ? (cryptoFixtures ?? []).filter((fixture) => dayKey(fixture) === timelineDay) : activeCrypto)
     .filter((f) => ["live", "settled"].includes(fixtureStatus(f)));
-  const scoreIds = scoreFixtures.map((f) => f.fixtureId).join(",");
+  const scoreIds = scoreFixtures.map((f) => `${f.fixtureId}:${fixtureStatus(f)}`).join(",");
   const [snapshots, setSnapshots] = useState<Record<string, FixtureSnapshot>>({});
   useEffect(() => {
     if (!scoreIds || !CONTRACTS.priceOracle) return;
     let alive = true;
-    Promise.all(scoreIds.split(",").map(async (id) => {
-      try { const result = await getPublicClient().readContract({ address: CONTRACTS.priceOracle as `0x${string}`, abi: PRICE_ORACLE_ABI, functionName: "getSnapshot", args: [SEASON_ID, BigInt(id)] }); return [id, result as unknown as FixtureSnapshot] as const; }
-      catch { return [id, null] as const; }
-    })).then((results) => { if (alive) setSnapshots((old) => ({ ...old, ...Object.fromEntries(results.filter((r): r is readonly [string, FixtureSnapshot] => r[1] !== null)) })); });
+    void (async () => { for (const key of scoreIds.split(",")) {
+      if (!alive) break;
+      const [id] = key.split(":");
+      try { const result = await getPublicClient().readContract({ address: CONTRACTS.priceOracle as `0x${string}`, abi: PRICE_ORACLE_ABI, functionName: "getSnapshot", args: [SEASON_ID, BigInt(id)] }); if (alive) setSnapshots(old => ({ ...old, [id]: result as unknown as FixtureSnapshot })); }
+      catch { /* Keep other fixtures available when one snapshot fails. */ }
+    } })();
     return () => { alive = false; };
-  }, [scoreIds]);
+  }, [scoreIds, cryptoQuery.dataUpdatedAt]);
 
   // Fetch final snapshots too when the API has not returned recorded goals.
   const stockScoreIds = useMemo(() => (stockFixtures ?? [])
+    .filter(f => filter === "all" ? dayKey(f) === timelineDay : filter === "stocks" && f.matchdayIndex === stockDay)
     .filter((f) => {
       const status = stockFixtureStatus(f, fixtureUpdates[f.fixtureId]);
       return status === "live" || (status === "settled" && (f.homeGoals == null || f.awayGoals == null));
     })
     // Include status so live -> settled refreshes the final snapshot even
     // when the same fixture remains in the set of score-bearing cards.
-    .map((f) => `${f.fixtureId}:${stockFixtureStatus(f, fixtureUpdates[f.fixtureId])}`).join(","), [stockFixtures, fixtureUpdates]);
+    .map((f) => `${f.fixtureId}:${stockFixtureStatus(f, fixtureUpdates[f.fixtureId])}`).join(","), [stockFixtures, fixtureUpdates, filter, timelineDay, stockDay]);
   const [stockSnapshots, setStockSnapshots] = useState<Record<string, FixtureSnapshot>>({});
   useEffect(() => {
     if (!stockScoreIds || !STOCK_CONTRACTS.priceOracle) return;
     let alive = true;
-    Promise.all(stockScoreIds.split(",").map(async (key) => {
+    void (async () => { for (const key of stockScoreIds.split(",")) {
+      if (!alive) break;
       const [id] = key.split(":");
-      try { const result = await getPublicClient().readContract({ address: STOCK_CONTRACTS.priceOracle as `0x${string}`, abi: STOCK_PRICE_ORACLE_ABI, functionName: "getSnapshot", args: [STOCK_SEASON_ID, BigInt(id)] }); return [id, result as unknown as FixtureSnapshot] as const; }
-      catch { return [id, null] as const; }
-    })).then((results) => { if (alive) setStockSnapshots((old) => ({ ...old, ...Object.fromEntries(results.filter((r): r is readonly [string, FixtureSnapshot] => r[1] !== null)) })); });
+      try { const result = await getPublicClient().readContract({ address: STOCK_CONTRACTS.priceOracle as `0x${string}`, abi: STOCK_PRICE_ORACLE_ABI, functionName: "getSnapshot", args: [STOCK_SEASON_ID, BigInt(id)] }); if (alive) setStockSnapshots(old => ({ ...old, [id]: result as unknown as FixtureSnapshot })); }
+      catch { /* Continue with the next fixture. */ }
+    } })();
     return () => { alive = false; };
-  }, [stockScoreIds]);
+  }, [stockScoreIds, stockQuery.dataUpdatedAt]);
 
   const scoreFor = (fixture: ApiFixture): [number, number] | null => {
     if (!fixture.home || !fixture.away) return null;
@@ -202,8 +190,10 @@ export default function FixturesPage() {
     return [scored.homeGoals, scored.awayGoals];
   };
 
-  if (error) return <div className="py-10"><ErrorState message={error} onRetry={() => window.location.reload()} /></div>;
-  const loading = !cryptoFixtures || !stockFixtures || cryptoDay === null || stockDay === null;
+  const sources = filter === "all" ? [cryptoQuery, stockQuery, arenaClashesQuery] : filter === "crypto" ? [cryptoQuery] : filter === "stocks" ? [stockQuery] : [arenaClashesQuery];
+  const loading = sources.every(query => query.isPending && query.isEnabled);
+  const pending = sources.some(query => query.isPending && query.isEnabled);
+  const failed = sources.filter(query => query.isError);
 
   return <div>
     <Suspense fallback={null}><FixtureLeagueSync onChange={setFilter} /></Suspense>
@@ -213,13 +203,15 @@ export default function FixturesPage() {
     </div>
     <p className="mb-6 flex items-center gap-2 text-sm text-zinc-500 dark:text-zinc-400"><CalendarDays className="h-4 w-4 text-[#2E7CF6]" />{filter === "all" ? "Crypto, stock and meme fixtures and results for the selected UTC date" : filter === "crypto" ? "Crypto season fixtures, sorted by matchday" : filter === "memes" ? "Meme clashes from the Stock Meme Arena, newest first by window start date, all times UTC" : `Stock Season 1 · ${STOCK_TOTAL_ROUNDS} rounds · all times UTC`}</p>
     <ExceptionalOutcomeRules league={filter} />
+    {failed.length > 0 && <ErrorState message="Some fixtures could not be updated. Available fixtures are shown below." onRetry={() => { for (const query of failed) void query.refetch(); }} />}
+    {pending && !loading && <p role="status" className="mb-4 text-sm text-zinc-500">Loading more fixtures...</p>}
     {filter === "all" && <div className="glass mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3">
       <button aria-label="Previous date" className="rounded-xl p-2 hover:bg-black/5 dark:hover:bg-white/5" onClick={() => setTimelineDay(new Date(Date.parse(`${timelineDay}T00:00:00Z`) - 86400000).toISOString().slice(0, 10))}><ChevronLeft className="h-4 w-4" /></button>
       <label className="flex items-center gap-2 text-sm font-semibold">Date (UTC)<input aria-label="Fixture date (UTC)" type="date" value={timelineDay} onChange={(event) => { if (event.target.value) setTimelineDay(event.target.value); }} className="rounded-lg border border-black/10 bg-transparent p-2 dark:border-white/10" /></label>
       <button onClick={() => setTimelineDay(new Date().toISOString().slice(0, 10))} className="rounded-xl bg-[#2E7CF6]/10 px-3 py-2 text-sm font-bold text-[#2E7CF6]">Today</button>
       <button aria-label="Next date" className="rounded-xl p-2 hover:bg-black/5 dark:hover:bg-white/5" onClick={() => setTimelineDay(new Date(Date.parse(`${timelineDay}T00:00:00Z`) + 86400000).toISOString().slice(0, 10))}><ChevronRight className="h-4 w-4" /></button>
     </div>}
-    {loading ? <SkeletonCards cards={6} /> : filter === "all" ? !timeline.some(([day]) => day === timelineDay) ? <EmptyState title="No fixtures on this date" message="Choose another date to browse fixtures and results across all leagues." /> : <div className="space-y-9">{timeline.filter(([day]) => day === timelineDay).map(([day, matches]) => <section key={day}>
+    {loading ? <SkeletonCards cards={6} /> : filter === "all" ? !timeline.some(([day]) => day === timelineDay) ? <EmptyState title={pending ? "Loading fixtures for this date..." : failed.length ? "Fixtures unavailable for this date" : "No fixtures on this date"} message="Choose another date to browse fixtures and results across all leagues." /> : <div className="space-y-9">{timeline.filter(([day]) => day === timelineDay).map(([day, matches]) => <section key={day}>
       <h2 className="mb-4 border-b border-black/10 pb-2 font-display text-lg font-bold text-zinc-900 dark:border-white/10 dark:text-white">{new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}<span className="ml-2 text-sm font-normal text-zinc-500">UTC · {matches.length} fixtures</span></h2>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{matches.map((entry) => entry.kind === "crypto" ? <FixtureCard key={`crypto-${entry.fixture.fixtureId}`} fixture={entry.fixture} score={scoreFor(entry.fixture)} /> : entry.kind === "stocks" ? <StockFixtureCard key={`stock-${entry.fixture.fixtureId}`} fixture={entry.fixture} liveUpdate={fixtureUpdates[entry.fixture.fixtureId]} liveScore={stockScoreFor(entry.fixture)} /> : <MemeClashCard key={`meme-${entry.clash.id}`} clash={entry.clash} />)}</div>
     </section>)}</div> : filter === "crypto" ? <>

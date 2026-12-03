@@ -66,6 +66,7 @@ test("broadcast draws survive restarts and stay separate by round and league", a
   const first = create(); await first.start();
   try {
     const picked = await first.rights();
+    assert.deepEqual(first.cachedRights(), picked);
     for (const group of [["1", "2", "3"], ["4", "5", "6"]]) assert.ok(group.filter((id) => picked.has(id)).length >= 1);
     const restarted = create(); await restarted.start();
     try { assert.deepEqual(await restarted.rights(), picked); } finally { restarted.stop(); }
@@ -329,4 +330,17 @@ test("successful conversational scripts receive the actual previous speaker and 
     if (savedEnabled === undefined) delete process.env.LEAGUE_COMMENTARY_ENABLED; else process.env.LEAGUE_COMMENTARY_ENABLED = savedEnabled;
     if (savedKey === undefined) delete process.env.LEAGUE_COMMENTARY_LLM_API_KEY; else process.env.LEAGUE_COMMENTARY_LLM_API_KEY = savedKey;
   }
+});
+
+
+test("fixture badges do not wait for commentary rights reconciliation", () => {
+  const service = new LeagueCommentary(null, {
+    scope: "stocks", league: "stocks", seasonId: 1n,
+    oracle: "0x0000000000000000000000000000000000000001", client: {} as PublicClient,
+    fixtures: () => [], scheduled: () => new Map(), symbol: String, price: () => 0n,
+  });
+  let started = false;
+  service.rights = () => { started = true; return new Promise(() => {}); };
+  assert.equal(service.cachedRights().size, 0);
+  assert.equal(started, true);
 });

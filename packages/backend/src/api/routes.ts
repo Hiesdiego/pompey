@@ -269,9 +269,15 @@ export function buildRouter(deps: ApiDeps): Router {
     try {
       const fixtures = deps.lifecycle.getFixtures();
       const scheduled = deps.lifecycle.getScheduledKickoffs();
-      const rights = await deps.commentary?.rights().catch(() => new Set<string>());
+      const rights = deps.commentary?.cachedRights();
       res.json(
-        fixtures.map((f) => serializeFixture(f, scheduled.get(f.fixtureId) ?? null, rights?.has(String(f.fixtureId))))
+        fixtures.flatMap((f) => {
+          try { return [serializeFixture(f, scheduled.get(f.fixtureId) ?? null, rights?.has(String(f.fixtureId)))]; }
+          catch (err) {
+            logger.warn("[api] skipping invalid fixture", { fixtureId: String(f.fixtureId), error: String(err) });
+            return [];
+          }
+        })
       );
     } catch (err) {
       logger.warn("[api] getFixtures failed", { error: String(err) });
