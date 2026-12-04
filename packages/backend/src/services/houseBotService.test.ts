@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { decodeFunctionResult, encodeAbiParameters, parseAbi, parseAbiParameters } from "viem";
+
+process.env.BACKEND_SIGNER_PRIVATE_KEY = `0x${"01".repeat(32)}`;
+process.env.MARKET_FACTORY_ADDRESS = `0x${"11".repeat(20)}`;
+process.env.HOUSE_BOTS_CLAIMS = "true";
+const { HouseBotService, REGISTRY_READ_ABI } = await import("./houseBotService.js");
+const address = `0x${"22".repeat(20)}` as const;
+const factory = process.env.MARKET_FACTORY_ADDRESS as `0x${string}`;
+const hash = `0x${"33".repeat(32)}` as const;
+
+// Exercise the actual service methods with RPC and signing replaced at their
+// boundaries. No network calls or real wallet operations occur in these tests.
+function harness(): any {
+  const service = Object.create(HouseBotService.prototype);
+  service.state = { stakes: [], creations: [] };
+  service.bots = [{ address, dormant: false, cfg: { walletId: "test-wallet" }, queue: { enqueue: (fn: () => Promise<unknown>) => fn() } }];
+  service.claimCheckedAt = new WeakMap();
+  service.allowanceCache = new Map();
+  service.saveState = () => {};
+  return service;
+}
+
+function record(index: number) {
+  return { key: `crypto-market:${factory}:${index}`, targetId: String(index), surface: "crypto-market", contract: factory, seasonId: null, bot: address, outcome: 0, amountWei: "10000000000000000000", at: Date.now() - 3_600_000, status: "open" };
+}
+
+test("named market tuples are decoded from viem arrays", async () => {
+  const service = harness();
+  service.publicClient = { readContract: async () => [true, 17n] };
+  const result = await service.read("created market", { address: factory, abi: parseAbi(["function createdMarket(uint8,bytes) view returns (bool created,uint256 marketId)"]), functionName: "createdMarket", args: [3, "0x"] });
+  assert.deepEqual(result, { created: true, marketId: 17n });
+});
+
+test("fixture ABI matches settled/end-time/voided order in ITickr.sol", () => {
+  const data = encodeAbiParameters(parseAbiParameters("(uint16,uint16,uint8,uint64,uint64,uint64,bool,bool,uint64,bool)"), [[1, 2, 3, 100n, 500n, 200n, true, false, 400n, false]]);
+  const fixture = decodeFunctionResult({ abi: REGISTRY_READ_ABI, functionName: "getFixture", data });
+  assert.equal(fixture.settled, false);
+  assert.equal(fixture.matchEndTimestamp, 400n);
+  assert.equal(fixture.voided, false);
+});
+
+test("unsettled records do not starve later winners in the claim queue", async () => {
+  const service = harness();
+  service.state.stakes = Array.from({ length: 30 }, (_, index) => record(index));
+  service.claimableStatus = async (entry: ReturnType<typeof record>) => entry.targetId === "25" ? "claimed" : "open";
+  service.read = async () => false;
+  let claims = 0;
+  service.executeClaim = async () => { claims++; return true; };
+  await service.claimSweep(Date.now());
+  assert.equal(claims, 0);
+  await service.claimSweep(Date.now() + 1000);
+  assert.equal(claims, 1);
+  assert.equal(service.state.stakes[25].status, "claimed");
+});
+
+test("already claimed positions close locally without another transaction", async () => {
+  const service = harness();
+  service.state.stakes = [record(1)];
+  service.claimableStatus = async () => "claimed";
+  service.read = async () => true;
+  service.executeClaim = async () => assert.fail("must not send a duplicate claim");
+  await service.claimSweep(Date.now());
+  assert.equal(service.state.stakes[0].status, "claimed");
+});
+
+test("receipt timeout preserves the request and recovery restores the stake ledger once", async () => {
+  const service = harness();
+  let sends = 0;
+  service.publicClient = { getBalance: async () => 10n ** 18n, simulateContract: async () => {}, waitForTransactionReceipt: async () => { throw new Error("timeout"); }, getTransactionReceipt: async () => ({ status: "success" }) };
+  service.privy = { sendContractCall: async () => { sends++; return { hash, sponsored: false }; } };
+  const call = { to: factory, abi: parseAbi(["function stake(uint256,uint256,uint256)"]), functionName: "stake", args: [9n, 1n, 100n] };
+  assert.equal(await service.sendAndConfirm(service.bots[0], call), null);
+  assert.equal(service.state.pending.hash, hash);
+  assert.ok(service.state.pending.requestId);
+  assert.equal(await service.sendAndConfirm(service.bots[0], call), null);
+  assert.equal(sends, 1);
+  assert.equal(await service.reconcilePending(), true);
+  assert.equal(service.state.stakes.length, 1);
+  assert.equal(service.state.stakes[0].targetId, "9");
+  assert.equal(service.state.stakes[0].outcome, 1);
+  assert.equal(service.state.pending, undefined);
+  await service.reconcilePending();
+  assert.equal(service.state.stakes.length, 1);
+});
+
+test("voided creator seed is recognized as returned without sending claim", async () => {
+  const service = harness();
+  service.state.creations = [{ key: "creation", factory, templateId: 3, params: "0x", expectedMarketId: "1", at: Date.now() - 3_600_000, status: "open" }];
+  service.read = async (_label: string, call: { functionName: string }) => call.functionName === "createdMarket" ? { created: true, marketId: 12n } : { state: 2 };
+  service.sendAndConfirm = async () => assert.fail("seed was returned by finalizeVoid");
+  await service.claimSweep(Date.now());
+  assert.equal(service.state.creations[0].expectedMarketId, "12");
+  assert.equal(service.state.creations[0].status, "seed-recovered");
+});
+
+test("fixture scans batch reads and keep season identities separate", async () => {
+  const service = harness();
+  service.terminalTargets = new Set(["crypto-fixture:6:1"]);
+  service.read = async () => 3n;
+  let calls = 0;
+  service.publicClient = { multicall: async (request: { contracts: unknown[] }) => {
+    calls++;
+    assert.equal(request.contracts.length, 6);
+    return [
+      { status: "success", result: { settled: true, voided: false } }, { status: "success", result: false },
+      { status: "success", result: { settled: false, voided: false, totalHome: 10n, totalDraw: 0n, totalAway: 0n } }, { status: "success", result: true },
+      { status: "success", result: { settled: false, voided: false, totalHome: 0n, totalDraw: 0n, totalAway: 0n } }, { status: "success", result: false },
+    ];
+  } };
+  const result = await service.scanFixtures({ surface: "crypto-fixture", registry: factory, pool: factory, seasonId: 7n, stock: false });
+  assert.equal(calls, 1);
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0].key, "crypto-fixture:7:1");
+  assert.deepEqual(result.candidates[0].totals, [10n, 0n, 0n]);
+});
+
+test("scan pages stay bounded, wrap fairly and persist their cursor", () => {
+  const service = harness();
+  const first = service.scanIds("market", 53n);
+  assert.equal(first.length, 20);
+  assert.equal(first[0], 33n);
+  const second = service.scanIds("market", 53n);
+  assert.equal(second[0], 0n);
+  const restarted = harness();
+  restarted.state.scanCursors = service.state.scanCursors;
+  assert.equal(restarted.scanIds("market", 53n)[0], 20n);
+});
+
+test("150 wallets refresh in eight serial batches and stay cached for an hour", async () => {
+  const service = harness();
+  service.bots = Array.from({ length: 150 }, () => ({ address, tickBalanceWei: 0n, ethBalanceWei: 0n }));
+  service.setDormant = (bot: any, dormant: boolean) => { bot.dormant = dormant; };
+  let batches = 0;
+  service.publicClient = { multicall: async (request: { contracts: { functionName: string }[] }) => {
+    batches++;
+    assert.ok(request.contracts.length <= 40);
+    service.lastRpcAt = 0;
+    return request.contracts.map(() => ({ status: "success", result: 10n ** 18n }));
+  } };
+  await service.refreshBalancesAndAllowances([factory]);
+  assert.equal(batches, 8);
+  await service.refreshBalancesAndAllowances([factory]);
+  assert.equal(batches, 8);
+  assert.ok(service.bots.every((bot: any) => !bot.dormant));
+});
+
+test("a failed balance batch does not fan out to individual wallet reads", async () => {
+  const service = harness();
+  let singles = 0;
+  service.publicClient = { multicall: async () => { throw new Error("RPC unavailable"); }, getBalance: async () => { singles++; return 0n; } };
+  await assert.rejects(service.refreshBalancesAndAllowances([factory]), /RPC unavailable/);
+  assert.equal(singles, 0);
+});
+
+test("allowances are read only for the selected bot and then reused", async () => {
+  const service = harness();
+  let reads = 0;
+  service.read = async () => { reads++; return 2n ** 256n - 1n; };
+  service.sendAndConfirm = async () => assert.fail("existing approval must be reused");
+  assert.equal(await service.ensureAllowance(service.bots[0], factory, 10n), true);
+  assert.equal(await service.ensureAllowance(service.bots[0], factory, 20n), true);
+  assert.equal(reads, 1);
+});

@@ -23,6 +23,8 @@
 
 
 import express from "express";
+import { HouseBotService } from "./services/houseBotService.js";
+import { houseBotsConfigured } from "./houseBotConfig.js";
 import { PerformanceIndexer, type PerformanceSource } from "./services/performanceIndexer.js";
 import { arenaConfig } from "./arenaConfig.js";
 import { stockMarketConfig } from "./stockMarketConfig.js";
@@ -190,6 +192,11 @@ async function main(): Promise<void> {
     : null;
   const reader = new ChainReader();
   const chainCache = new ChainCache();
+  let houseBots: HouseBotService | null = null;
+  if (houseBotsConfigured()) {
+    try { houseBots = new HouseBotService({ db, chainCache, priceFeed }); }
+    catch (error) { logger.error("[HouseBots] disabled: initialization failed", { error: String(error) }); }
+  }
   const socialIndexer = new SocialIndexer(db, (marketId) => chainCache.markMarketDirty(marketId));
   const cupLeaderboardIndexer = new CupLeaderboardIndexer(db);
   const liveCupLeaderboardIndexer = config.cup.matchPool.toLowerCase() !== config.cup.pool.toLowerCase()
@@ -513,6 +520,7 @@ async function main(): Promise<void> {
 
 
   httpServer.listen(config.port, async () => {
+    houseBots?.start();
     logger.info(`[backend] listening on :${config.port}`);
     try {
       await lifecycle.start();
@@ -601,6 +609,7 @@ async function main(): Promise<void> {
   const shutdown = (signal: string) => {
     logger.info("[backend] shutting down", { signal });
     liveWs.stop();
+    houseBots?.stop();
     jackpotCampaign.stop();
     stockLifecycle?.stop();
     stockNavPoller?.stop();

@@ -20,6 +20,12 @@ supabase/
 *scripts
 /scripts/
 scripts/
+!packages/backend/scripts/
+!packages/backend/scripts/house-bots-setup.mjs
+packages/backend/house-bots-privy.env
+packages/backend/house-bots-privy.json
+packages/backend/house-bots-privy.json.*
+packages/backend/data/
 # Stock league deployment helpers are source files, not generated scripts.
 !packages/contracts/scripts/
 !packages/contracts/scripts/StockDeploy.ts
