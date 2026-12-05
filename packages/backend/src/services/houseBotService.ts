@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { decodeFunctionData, encodeFunctionData, encodeAbiParameters, parseAbiParameters, type Abi, type AbiFunction, type PublicClient } from "viem";
+import { decodeAbiParameters, decodeFunctionData, encodeFunctionData, encodeAbiParameters, parseAbiParameters, type Abi, type AbiFunction, type PublicClient } from "viem";
 import { config } from "../config.js";
 import { stockConfig, stockConfigured } from "../stockConfig.js";
 import { stockMarketConfig, stockMarketConfigured } from "../stockMarketConfig.js";
@@ -24,6 +24,7 @@ import type { PriceFeed } from "./priceFeed.js";
 import { HouseBotPrivy, type PrivySendResult } from "./houseBotPrivy.js";
 import { HouseBotProfiles } from "./houseBotProfiles.js";
 import {
+  rotateCreations,
   houseDayKey,
   nextActionDelayMs,
   planCreations,
@@ -34,6 +35,10 @@ import {
   type HouseSurface,
   type PlannedFill,
 } from "./houseBotPlanner.js";
+
+import { externalCreationCandidates, STOCK_CREATION_ABI, CLASH_CREATION_ABI, MAX_TARGET_TIME } from "./houseBotCreation.js";
+import type { StockListEntry } from "./stockListService.js";
+import type { ArenaRegistryEntry } from "./arenaRegistryService.js";
 
 // ---------------------------------------------------------------------------
 // Minimal ABIs: only what the bots call.
@@ -542,15 +547,12 @@ interface StakeRecord {
 type CreationStatus = "open" | "resolved" | "seed-recovered" | "seed-unrecoverable";
 
 interface CreationRecord {
+  surface?: "crypto-market" | "stock-market" | "clash";
   key: string;
   factory: `0x${string}`;
   templateId: number;
   params: `0x${string}`;
-  /** marketCount read just before the create send; createMarket
-   *  assigns ids sequentially, so this is the new market's id unless
-   *  someone else's creation landed in between (the record is only
-   *  used for seed recovery bookkeeping, and the social indexer is
-   *  the catalogue of record). */
+  /** Canonical id from the factory duplicate lookup, never a guessed count. */
   expectedMarketId: string;
   bot: `0x${string}`;
   seedWei: string;
@@ -575,6 +577,8 @@ interface HouseState {
   scanCursors?: Record<string, string>;
   scanTurn?: number;
   lastCreationCheckAt?: number;
+  lastCreationGroup?: string;
+  fillGroupTurns?: Record<string, number>;
   firstOpenCryptoFixture?: { season: string; id: string };
   version: 2;
   bots: BotRegistryEntry[];
@@ -634,6 +638,7 @@ interface ScheduleInfo {
 }
 
 export interface HouseBotDeps {
+  creationData?: () => { stocks: StockListEntry[]; memes: ArenaRegistryEntry[] };
   publicClient?: PublicClient;
   db: SupabaseClient | null;
   chainCache: ChainCache | null;
@@ -646,6 +651,7 @@ export class HouseBotService {
   private readonly profiles: HouseBotProfiles;
   private readonly chainCache: ChainCache | null;
   private readonly priceFeed: PriceFeed | null;
+  private readonly creationData?: HouseBotDeps["creationData"];
   private readonly bots: BotWallet[] = [];
   private readonly statePath: string;
   private state: HouseState = {
@@ -678,6 +684,7 @@ export class HouseBotService {
     this.publicClient = deps.publicClient ?? publicClient;
     this.chainCache = deps.chainCache;
     this.priceFeed = deps.priceFeed;
+    this.creationData = deps.creationData;
     this.privy = new HouseBotPrivy({
       appId: houseBotConfig.privy.appId,
       appSecret: houseBotConfig.privy.appSecret,
@@ -1203,10 +1210,37 @@ export class HouseBotService {
    * Every candidate is encoded exactly like the create page encodes
    * it and checked against the factory's createdMarket/activeMarket
    * views, so a duplicate of any existing market (open or historical)
-   * is never proposed. CHAMPION and H2H are only proposed when the
-   * operator adds them to HOUSE_BOT_CREATION_TEMPLATES (CHAMPION is
-   * handled below; H2H has no sensible default terms and is skipped).
+   * is never proposed. Templates can be restricted with HOUSE_BOT_CREATION_TEMPLATES.
+   * H2H uses distinct teams and an hourly aligned 24-hour window.
    */
+  private creationAbi(surface?: string): Abi {
+    return (surface === "stock-market" ? [...STOCK_MARKET_FACTORY_ABI, ...STOCK_CREATION_ABI]
+      : surface === "clash" ? [...CLASH_FACTORY_ABI, ...CLASH_CREATION_ABI] : MARKET_FACTORY_ABI) as Abi;
+  }
+
+  private creationTerms(surface: string | undefined, params: `0x${string}`): readonly unknown[] {
+    if (surface === "stock-market") return decodeAbiParameters(parseAbiParameters("address,string,uint8,uint256,uint64"), params);
+    if (surface === "clash") return decodeAbiParameters(parseAbiParameters("address,string,uint8,address,string,uint64,bool"), params);
+    return [];
+  }
+
+  private async lookupCreation(rec: Pick<CreationRecord, "factory" | "surface" | "params" | "templateId">) {
+    const terms = this.creationTerms(rec.surface, rec.params);
+    const args = rec.surface === "stock-market" ? [terms[0], terms[2], terms[3], terms[4]]
+      : rec.surface === "clash" ? [terms[0], terms[3], terms[5]] : [rec.templateId, rec.params];
+    return this.read<{ created: boolean; marketId: bigint }>("creation lookup", { address: rec.factory,
+      abi: this.creationAbi(rec.surface), functionName: rec.surface === "clash" ? "createdClash" : "createdMarket", args });
+  }
+
+  private async cachedCreationData<T>(path: string, field: string): Promise<T[]> {
+    try {
+      const response = await fetch(new URL(path, houseBotConfig.creations.dataApiUrl), { signal: AbortSignal.timeout(5000) });
+      if (!response.ok) return [];
+      const data = await response.json() as Record<string, unknown>;
+      return data.feedHealthy === true && Array.isArray(data[field]) ? data[field] as T[] : [];
+    } catch { return []; } // No healthy cache: defer this surface without starting another price poller.
+  }
+
   private async buildCreationCandidates(
     firstOpenFixtureId: bigint | undefined
   ): Promise<CreationCandidate[]> {
@@ -1244,6 +1278,14 @@ export class HouseBotService {
       }
     }
 
+    if (templates.includes(2)) {
+      const start = ((nowSec / 3600n) + 1n) * 3600n;
+      const teamA = Math.floor(Math.random() * 20);
+      const teamB = (teamA + 1 + Math.floor(Math.random() * 19)) % 20;
+      const params = encodeAbiParameters(parseAbiParameters("uint16,uint16,uint64,uint64"), [teamA, teamB, start, start + 86400n]);
+      await push(2, params, `H2H teams ${teamA}/${teamB} 24h`);
+    }
+
     if (templates.includes(3)) {
       const teamIds = Array.from({ length: 20 }, (_, i) => i);
       for (let i = teamIds.length - 1; i > 0; i--) {
@@ -1272,6 +1314,7 @@ export class HouseBotService {
         const target = (raw / 1_000_000n) * 1_000_000n; // round to whole cents
         if (target <= 0n) continue;
         const atTime = nowSec + 86_400n + BigInt(Math.floor(Math.random() * 86_400));
+        if (atTime > MAX_TARGET_TIME) continue;
         const params = encodeAbiParameters(parseAbiParameters("uint16, uint256, uint64, bool"), [
           teamId,
           target,
@@ -1310,6 +1353,16 @@ export class HouseBotService {
       }
     }
 
+    const cached = this.creationData?.();
+    const stocks = cached ? cached.stocks : stockMarketConfigured() || arenaConfigured()
+      ? await this.cachedCreationData<StockListEntry>("/api/stocks/list", "stocks") : [];
+    const memes = cached ? cached.memes : arenaConfigured() ? await this.cachedCreationData<ArenaRegistryEntry>("/api/arena/registry", "memes") : [];
+    for (const candidate of externalCreationCandidates(stocks, memes,
+      stockMarketConfigured() ? stockMarketConfig.factoryAddress : undefined,
+      arenaConfigured() ? arenaConfig.factoryAddress : undefined)) {
+      const created = await this.lookupCreation({ ...candidate, factory: candidate.factory! });
+      if (created && !created.created) out.push(candidate); // failed reads are not evidence of eligibility
+    }
     return out;
   }
 
@@ -1700,13 +1753,13 @@ export class HouseBotService {
     for (const rec of openCreations) {
       if (checked >= CLAIM_CHECKS_PER_PASS || claims >= CLAIMS_PER_PASS) break;
       checked++;
-      const created = await this.read<{ created: boolean; marketId: bigint }>(`creation id ${rec.key}`, { address: rec.factory, abi: MARKET_FACTORY_ABI, functionName: "createdMarket", args: [rec.templateId, rec.params] });
+      const created = await this.lookupCreation(rec);
       if (!created?.created) continue;
       rec.expectedMarketId = created.marketId.toString();
       const settlement = await this.read<SettlementView>(`creation check ${rec.key}`, {
         address: rec.factory,
-        abi: MARKET_FACTORY_ABI,
-        functionName: "marketSettlement",
+        abi: this.creationAbi(rec.surface),
+        functionName: rec.surface === "clash" ? "clashSettlement" : "marketSettlement",
         args: [BigInt(rec.expectedMarketId)],
       });
       if (!settlement || settlement.state === 0) continue;
@@ -1745,7 +1798,7 @@ export class HouseBotService {
         ? address === config.contracts.predictionPool.toLowerCase() ? "crypto-fixture" : "stock-fixture"
         : address === arenaConfig.factoryAddress.toLowerCase() ? "clash"
         : address === stockMarketConfig.factoryAddress.toLowerCase() ? "stock-market" : "crypto-market";
-      const abi = address === config.contracts.tickToken.toLowerCase() ? ERC20_ABI : fixture ? FIXTURE_POOL_WRITE_ABI : surface === "clash" ? CLASH_FACTORY_ABI : MARKET_FACTORY_ABI;
+      const abi = address === config.contracts.tickToken.toLowerCase() ? ERC20_ABI : fixture ? FIXTURE_POOL_WRITE_ABI : this.creationAbi(surface);
       const decoded = decodeFunctionData({ abi: abi as Abi, data: pending.data });
       if (decoded.functionName === "stake") {
         const values = decoded.args as readonly bigint[];
@@ -1754,11 +1807,15 @@ export class HouseBotService {
         if (!this.state.stakes.some((record) => record.txHash === pending.hash)) {
           this.state.stakes.push({ key: targetKey(surface, fixture ? seasonId! : surface === "clash" ? "" : address, targetId), surface, contract: pending.to, seasonId, targetId: targetId.toString(), outcome: Number(values[fixture ? 2 : 1]), amountWei: values[fixture ? 3 : 2].toString(), bot: pending.bot, at: Date.now(), status: "open", txHash: pending.hash });
         }
-      } else if (decoded.functionName === "createMarket") {
-        const [templateId, params] = decoded.args as readonly [number, `0x${string}`, string];
-        const created = await this.read<{ created: boolean; marketId: bigint }>("recover created market", { address: pending.to, abi: MARKET_FACTORY_ABI, functionName: "createdMarket", args: [templateId, params] });
+      } else if (decoded.functionName === "createMarket" || decoded.functionName === "createClash") {
+        const values = decoded.args as readonly unknown[];
+        const templateId = surface === "clash" ? -1 : surface === "stock-market" ? 3 : Number(values[0]);
+        const params = surface === "clash" ? encodeAbiParameters(parseAbiParameters("address,string,uint8,address,string,uint64,bool"), values.slice(0, 7) as any)
+          : surface === "stock-market" ? encodeAbiParameters(parseAbiParameters("address,string,uint8,uint256,uint64"), values.slice(0, 5) as any) : values[1] as `0x${string}`;
+        const creationSurface = surface as "crypto-market" | "stock-market" | "clash";
+        const created = await this.lookupCreation({ factory: pending.to, surface: creationSurface, templateId, params });
         if (!created?.created) return false;
-        if (!this.state.creations.some((record) => record.txHash === pending.hash)) this.state.creations.push({ key: `create:${templateId}:${params}`, factory: pending.to, templateId, params, expectedMarketId: created.marketId.toString(), bot: pending.bot, seedWei: CREATION_SEED_WEI.toString(), at: Date.now(), txHash: pending.hash, status: "open" });
+        if (!this.state.creations.some((record) => record.txHash === pending.hash)) this.state.creations.push({ surface: creationSurface, key: `create:${surface}:${templateId}:${params}`, factory: pending.to, templateId, params, expectedMarketId: created.marketId.toString(), bot: pending.bot, seedWei: CREATION_SEED_WEI.toString(), at: Date.now(), txHash: pending.hash, status: "open" });
       }
     }
     delete this.state.pending;
@@ -1779,7 +1836,7 @@ export class HouseBotService {
       houseBotConfig.maxActionsPerPass,
       houseBotConfig.maxActionsPerDay - this.actionsToday(day)
     );
-    const creationDue = nowMs - (this.state.lastCreationCheckAt ?? 0) >= 3_600_000;
+    const creationDue = nowMs - (this.state.lastCreationCheckAt ?? 0) >= houseBotConfig.creations.intervalSeconds * 1000;
     const creationReserve = creationDue && houseBotConfig.creations.enabled && (this.state.creationsByDay[day] ?? 0) < houseBotConfig.creations.maxCreationsPerDay ? 1 : 0;
 
     const minStakeWei = BigInt(Math.max(houseBotConfig.minStakeTick, 10)) * TICK_WEI;
@@ -1874,7 +1931,13 @@ export class HouseBotService {
       sendsThisPass++;
     };
 
-    for (const group of groups) {
+    // Persist a separate turn per scan family so crypto factories/fixtures
+    // cannot consume every pass before stock opportunities are considered.
+    const turns = (this.state.fillGroupTurns ??= {});
+    const turn = groups.length ? (turns[String(family)] ?? 0) % groups.length : 0;
+    const orderedGroups = [...groups.slice(turn), ...groups.slice(0, turn)];
+    if (groups.length) { turns[String(family)] = (turn + 1) % groups.length; this.stateDirty = true; }
+    for (const group of orderedGroups) {
       if (actionsLeft <= 0) break;
       const budgetLeft = BigInt(houseBotConfig.dailyBudgetTick) * TICK_WEI - spentTodayWei - (creationReserve ? CREATION_SEED_WEI : 0n);
       if (budgetLeft < minStakeWei) break;
@@ -1932,6 +1995,7 @@ export class HouseBotService {
             amountWei: fill.amountWei.toString(),
             at: Date.now(),
             status: "open",
+            txHash: hash,
           });
           this.stateDirty = true;
           logger.info("[HouseBots] fill placed", {
@@ -1960,13 +2024,13 @@ export class HouseBotService {
           .map((k) => k.slice(day.length + 1))
       );
       const creations = planCreations(
-        candidates,
+        rotateCreations(candidates, this.state.lastCreationGroup),
         {
           creationsToday: this.state.creationsByDay[day] ?? 0,
           attemptedKeysToday,
         },
         {
-          maxCreations: actionsLeft,
+          maxCreations: Math.min(1, actionsLeft),
           maxCreationsPerDay: houseBotConfig.creations.maxCreationsPerDay,
           dailyBudgetWei: budgetLeft,
         },
@@ -1992,31 +2056,29 @@ export class HouseBotService {
         this.stateDirty = true;
         this.saveState();
 
-        const factory = this.creationFactory();
-        if (!(await this.ensureAllowance(bot, factory, creation.seedWei))) {
-          this.saveState();
-          continue;
-        }
-        const expectedId = await this.read<bigint>("marketCount before create", {
-          address: factory,
-          abi: MARKET_FACTORY_ABI,
-          functionName: "marketCount",
-        });
+        const factory = creation.factory ?? this.creationFactory();
+        this.state.lastCreationGroup = creation.group ?? `crypto:${creation.templateId}`;
+        this.stateDirty = true;
+        this.saveState();
+        if (!(await this.ensureAllowance(bot, factory, creation.seedWei))) continue;
         await pace();
         const hash = await this.sendAndConfirm(bot, {
           to: factory,
-          abi: MARKET_FACTORY_ABI,
-          functionName: "createMarket",
-          args: [creation.templateId, creation.params, bot.cfg.username.slice(0, 32)],
+          abi: this.creationAbi(creation.surface),
+          functionName: creation.surface === "clash" ? "createClash" : "createMarket",
+          args: [...(creation.terms ?? [creation.templateId, creation.params]), bot.cfg.username.slice(0, 32)],
         });
         if (hash) {
           bot.tickBalanceWei -= creation.seedWei;
+          const created = await this.lookupCreation({ ...creation, factory });
+          const expectedId = created?.created ? created.marketId : -1n;
           this.state.creations.push({
+            surface: creation.surface,
             key: creation.key,
             factory,
             templateId: creation.templateId,
             params: creation.params,
-            expectedMarketId: expectedId !== null ? expectedId.toString() : "0",
+            expectedMarketId: expectedId.toString(),
             bot: bot.address,
             seedWei: creation.seedWei.toString(),
             at: Date.now(),
@@ -2028,7 +2090,7 @@ export class HouseBotService {
             key: creation.key,
             label: creation.label,
             templateId: creation.templateId,
-            expectedMarketId: expectedId !== null ? expectedId.toString() : "unknown",
+            expectedMarketId: expectedId.toString(),
             bot: bot.address,
             username: bot.cfg.username,
             txHash: hash,

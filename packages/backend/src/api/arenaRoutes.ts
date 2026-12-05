@@ -160,7 +160,7 @@ export function buildArenaRouter(deps: ArenaApiDeps): Router {
     // Served synchronously from the registry's in-memory cache; this
     // handler never triggers an upstream call (bandwidth hard cap).
     res.setHeader("Cache-Control", "public, max-age=15");
-    res.json({ memes: deps.registry.getMemes() });
+    res.json({ memes: deps.registry.getMemes(), feedHealthy: deps.registry.isFeedHealthy() });
   });
 
   router.get("/api/arena/registry/search", async (req: Request, res: Response) => {

@@ -294,3 +294,36 @@ Checks: `pnpm --filter @tickr/backend build` and `pnpm --filter @tickr/backend b
 For a standalone bot worker, use `pnpm --filter @tickr/backend bots:start`. It has no price-feed pollers or full chain-cache scanner; TARGET creation uses recent onchain price checkpoints when available. Run either this worker or the integrated backend bot service, never both against the same state. An existing `PRIVY_AUTHORIZATION_ID` quorum is supported; setup checks that the supplied authorization key belongs to it and that one signature suffices.
 
 Low-traffic defaults run a pass every ten minutes, rotate discovery across clashes, fixtures and markets, and scan at most 20 IDs per contract. All 150 wallets refresh balances hourly in eight serial multicalls; allowances are read only for selected wallets. RPC reads are spaced by at least one second, with no individual-read fallback if a batch fails. At most two staking/creation actions run per pass, spaced by at least 60 seconds plus jitter. Creation discovery runs at most hourly. Claims remain enabled with their separate limits. Slower discovery and claims are the tradeoff; traffic is reduced, not eliminated. Configure these limits with the `HOUSE_BOT_*` settings in `.env.example`. Outbound-meter logs report request counts and request bytes, not complete response bandwidth or provider billing.
+
+To give the existing bots ordinary fictional names and register their wallet addresses in Privy's Users list, run `pnpm --filter @tickr/backend bots:identities` to review the plan, then add `--execute` to apply it. `--limit 1` checks the first account before completing the fleet. The migration retains the original funded wallets and authorization quorum, updates app usernames and Privy wallet labels, and stores the resulting Privy user IDs in the ignored registry. Automation remains recorded in the profile bio and user metadata. Calls are paced; progress survives reruns. If Privy returns `max_accounts_reached`, stop registration and make user capacity available in the dashboard; `--execute --rename-only` completes names independently without retrying registration. Restart the single worker afterward to reload names. Registration does not create authenticated sessions or establish DAU/MAU; this command never simulates login activity. See [Privy's user import API](https://docs.privy.io/user-management/migrating-users-to-privy/create-or-import-a-user) and [MAU definition](https://www.privy.io/pricing).
+
+Use `bots:identities --verify` to check app usernames, wallet labels, wallet ownership and existing bot user links through read-only API calls. Its report is saved to the ignored `packages/backend/data/house-bots-identities-report.json` file, including the number of user registrations still pending.
+
+Set `HOUSE_BOT_PRIVY_USER_LIMIT` to the operator's app registration ceiling before adding users; this is separate from the pricing plan's MAU allowance. `HOUSE_BOT_PRIVY_RESERVED_USER_SLOTS` defaults to 10 and cannot be lower. The migration recounts users before each creation and stops at the configured ceiling minus the reserve. The public settings API does not disclose the app's actual registration limit, so confirm the chosen ceiling in the dashboard. Lower `HOUSE_BOT_ACTIVE_COUNT` to the registered fleet size and restart the worker; inactive wallets retain their funds and remain eligible for claims.
+
+`pnpm --filter @tickr/backend bots:sessions` previews sign-in for registered active bots. Add `--execute --limit 1` to test one bot, then `--execute` for the rest. It signs a fresh Privy SIWE challenge with each bot's existing wallet, uses login-only mode to prevent new accounts, and verifies the issued token's signature, app, user, session and expiry. `HOUSE_BOT_SESSION_ORIGIN` must already be an allowed app origin; wallet login must be enabled. The command stops if CAPTCHA is enabled and does not change app security settings. Requests are serial and paced. This uses the SIWE client-auth routes shipped in Privy's SDK packages; changes to those routes may require updating the helper.
+
+Access tokens are stored only in ignored `packages/backend/data/house-bots-sessions.json`; treat this file as secret. A separate `house-bots-sessions-report.json` contains counts without tokens. Valid saved sessions are reused. This is a one-time sign-in command: it adds no recurring login/refresh timer to the staking worker, and tokens expire normally. These are identified automated-account sessions, not human engagement. Confirm their treatment in Privy's AU/DAU/MAU dashboard rather than assuming a particular count.
+
+On HTTP 429, session setup saves its progress and stops. It honors `Retry-After`, or applies a five-minute cooldown when that header is absent; reruns during the stored cooldown send no new login requests. The report records the remaining sessions and earliest retry time. Do not change origins, disable CAPTCHA or rotate IP addresses to work around authentication limits.
+
+Session setup defaults to a five-second gap between requests (`HOUSE_BOT_SESSION_REQUEST_GAP_MS=5000`) to reduce shared authentication traffic; the staking worker's separate one-second RPC pacing is unchanged.
+
+
+House bots create all crypto templates (0-4), stock targets, and eligible meme vs
+stock and meme derbies in 1-hour and 24-hour windows. Creation rotates types;
+cup ties remain managed by the cup service. Betting covers both leagues'
+fixtures, configured crypto/stock factories, and meme clashes.
+Stock and meme creation reads the existing backend cache at
+`HOUSE_BOT_DATA_API_URL` (default `http://127.0.0.1:4000`). The backend API must
+run this version to provide feed health flags. Missing, unhealthy, or stale data
+is skipped without starting extra upstream price pollers.
+
+Defaults: 4 stake/create attempts per pass, 300 per UTC day, 16 creations per
+UTC day, and 15,000 TICK per UTC day including seeds. Creation checks run every
+1,800 seconds, with one creation per check and persistent rotation between
+eligible types. Attempts count even when reverted. Existing per-bot limits,
+request pacing, gas floor, and separate claim limits apply. These are maximum
+allowances, not promised volumes; funding and supply are unchanged.
+Wallet authorization signs transactions without requiring user login sessions.
+Automated participants remain identified and separate from human activity metrics.

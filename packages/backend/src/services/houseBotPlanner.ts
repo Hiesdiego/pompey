@@ -176,6 +176,10 @@ export interface CreationCandidate {
   /** MarketFactory template id (0 TOP_GAINER, 1 CHAMPION, 2 H2H,
    *  3 TARGET, 4 SPREAD). */
   templateId: number;
+  surface?: "crypto-market" | "stock-market" | "clash";
+  factory?: `0x${string}`;
+  terms?: readonly unknown[];
+  group?: string;
   /** Unique key for the one-attempt-per-day rule and the creation
    *  ledger, e.g. "create:3:0x<params hex>". Because the key embeds
    *  the exact params, two different parameterisations of the same
@@ -191,13 +195,7 @@ export interface CreationCandidate {
   label: string;
 }
 
-export interface PlannedCreation {
-  templateId: number;
-  key: string;
-  params: `0x${string}`;
-  seedWei: bigint;
-  label: string;
-}
+export interface PlannedCreation extends CreationCandidate {}
 
 export interface CreationLimits {
   /** Creations still allowed this pass (the caller's remaining
@@ -250,13 +248,7 @@ export function planCreations(
     budgetLeft -= candidate.seedWei;
     madeToday++;
     attempted.add(candidate.key);
-    planned.push({
-      templateId: candidate.templateId,
-      key: candidate.key,
-      params: candidate.params,
-      seedWei: candidate.seedWei,
-      label: candidate.label,
-    });
+    planned.push({ ...candidate });
   }
   return planned;
 }
@@ -276,4 +268,21 @@ export function nextActionDelayMs(gapMs: number, jitterMs: number, rng: () => nu
   const jitter = Math.max(0, Math.floor(jitterMs));
   if (jitter === 0) return gap;
   return gap + Math.floor(rng() * (jitter + 1));
+}
+
+/** Rotate groups across restarts so abundant target candidates cannot starve others. */
+export function rotateCreations(candidates: readonly CreationCandidate[], previous?: string): CreationCandidate[] {
+  const groups = new Map<string, CreationCandidate[]>();
+  for (const candidate of candidates) {
+    const key = candidate.group ?? `crypto:${candidate.templateId}`;
+    groups.set(key, [...(groups.get(key) ?? []), candidate]);
+  }
+  const keys = [...groups.keys()].sort();
+  const split = previous ? keys.findIndex(key => key > previous) : 0;
+  const ordered = split < 0 ? keys : [...keys.slice(split), ...keys.slice(0, split)];
+  const out: CreationCandidate[] = [];
+  while (ordered.some(key => groups.get(key)!.length)) {
+    for (const key of ordered) { const item = groups.get(key)!.shift(); if (item) out.push(item); }
+  }
+  return out;
 }

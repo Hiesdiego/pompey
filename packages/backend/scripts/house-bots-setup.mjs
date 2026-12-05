@@ -8,6 +8,7 @@ import { createPublicClient, createWalletClient, http, fallback, parseEther, par
 import { privateKeyToAccount } from 'viem/accounts';
 import { baseSepolia } from 'viem/chains';
 import { estimateTotalFee } from 'viem/op-stack';
+import { botIdentity } from './house-bots-identities.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 dotenv({ path: resolve(root, '.env'), quiet: true });
@@ -110,14 +111,15 @@ async function provision() {
     console.log('Verified authorization key belongs to the configured quorum (threshold 1).');
   }
   for (let index = registry.bots.length; index < count; index++) {
+    const identity = botIdentity(index);
     const externalId = `tickr-base-sepolia-house-bot-${index}`;
     // External ID recovers a wallet created before a local crash.
     let wallet;
     try { wallet = await privy.wallets().get(`ext_wal_${externalId}`); }
     catch (error) { if (error.status !== 404) throw error; }
-    wallet ??= await privy.wallets().create({ chain_type: 'ethereum', ...ownership, external_id: externalId, display_name: `TICKR house bot ${index + 1}`, ...(env('HOUSE_BOTS_POLICY_ID') ? { policy_ids: [env('HOUSE_BOTS_POLICY_ID')] } : {}) });
+    wallet ??= await privy.wallets().create({ chain_type: 'ethereum', ...ownership, external_id: externalId, display_name: identity.displayName, ...(env('HOUSE_BOTS_POLICY_ID') ? { policy_ids: [env('HOUSE_BOTS_POLICY_ID')] } : {}) });
     if (env('PRIVY_AUTHORIZATION_ID') && wallet.owner_id !== env('PRIVY_AUTHORIZATION_ID')) throw new Error('Wallet owner differs from the configured authorization quorum');
-    registry.bots.push({ walletId: wallet.id, address: wallet.address.toLowerCase(), username: `house_bot_${String(index + 1).padStart(3, '0')}`, favouriteTeamId: index % 20, bio: 'Automated testnet house participant.' });
+    registry.bots.push({ walletId: wallet.id, address: wallet.address.toLowerCase(), ...identity, favouriteTeamId: index % 20, bio: 'Automated testnet house participant.' });
     save();
     console.log(`Created ${index + 1}/${count}: ${wallet.address}`);
   }

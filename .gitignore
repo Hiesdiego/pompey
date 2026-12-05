@@ -22,6 +22,10 @@ supabase/
 scripts/
 !packages/backend/scripts/
 !packages/backend/scripts/house-bots-setup.mjs
+!packages/backend/scripts/house-bots-identities.mjs
+!packages/backend/scripts/house-bots-identities.test.mjs
+!packages/backend/scripts/house-bots-sessions.mjs
+!packages/backend/scripts/house-bots-sessions.test.mjs
 packages/backend/house-bots-privy.env
 packages/backend/house-bots-privy.json
 packages/backend/house-bots-privy.json.*

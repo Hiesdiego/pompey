@@ -194,7 +194,10 @@ async function main(): Promise<void> {
   const chainCache = new ChainCache();
   let houseBots: HouseBotService | null = null;
   if (houseBotsConfigured()) {
-    try { houseBots = new HouseBotService({ db, chainCache, priceFeed }); }
+    try { houseBots = new HouseBotService({ db, chainCache, priceFeed, creationData: () => ({
+      stocks: stockListService?.isFeedHealthy() ? stockListService.getStocks() : [],
+      memes: arenaRegistry?.isFeedHealthy() ? arenaRegistry.getMemes() : [],
+    }) }); }
     catch (error) { logger.error("[HouseBots] disabled: initialization failed", { error: String(error) }); }
   }
   const socialIndexer = new SocialIndexer(db, (marketId) => chainCache.markMarketDirty(marketId));

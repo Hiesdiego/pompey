@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decodeFunctionResult, encodeAbiParameters, parseAbi, parseAbiParameters } from "viem";
+import { decodeFunctionResult, encodeFunctionData, encodeAbiParameters, parseAbi, parseAbiParameters } from "viem";
+import { STOCK_CREATION_ABI, CLASH_CREATION_ABI, externalCreationCandidates } from "./houseBotCreation.js";
 
 process.env.BACKEND_SIGNER_PRIVATE_KEY = `0x${"01".repeat(32)}`;
 process.env.MARKET_FACTORY_ADDRESS = `0x${"11".repeat(20)}`;
 process.env.HOUSE_BOTS_CLAIMS = "true";
+process.env.STOCK_MARKET_FACTORY_ADDRESS = `0x${"44".repeat(20)}`;
+process.env.ARENA_CLASH_FACTORY_ADDRESS = `0x${"55".repeat(20)}`;
 const { HouseBotService, REGISTRY_READ_ABI } = await import("./houseBotService.js");
 const address = `0x${"22".repeat(20)}` as const;
 const factory = process.env.MARKET_FACTORY_ADDRESS as `0x${string}`;
@@ -162,4 +165,41 @@ test("allowances are read only for the selected bot and then reused", async () =
   assert.equal(await service.ensureAllowance(service.bots[0], factory, 10n), true);
   assert.equal(await service.ensureAllowance(service.bots[0], factory, 20n), true);
   assert.equal(reads, 1);
+});
+
+test("stock and clash creations recover canonical ids after a receipt interruption", async () => {
+  const now = Date.UTC(2026, 11, 5);
+  const stock = { contractAddress: address, symbol: "TEST", navPrice: "20", navUpdatedAt: new Date(now).toISOString(), hasNav: true } as any;
+  const meme = { address: `0x${"66".repeat(20)}`, symbol: "MEME", pairedStock: { address }, creationEnabled: true, priceUsd: 1, liquidityUsd: 6000 } as any;
+  const rows = externalCreationCandidates([stock], [meme], process.env.STOCK_MARKET_FACTORY_ADDRESS as any, process.env.ARENA_CLASH_FACTORY_ADDRESS as any, now);
+  for (const candidate of rows) {
+    const service = harness();
+    const abi = candidate.surface === "clash" ? CLASH_CREATION_ABI : STOCK_CREATION_ABI;
+    const data = encodeFunctionData({ abi, functionName: candidate.surface === "clash" ? "createClash" : "createMarket", args: [...candidate.terms!, "Test participant"] as any });
+    service.state.pending = { bot: address, to: candidate.factory, data, hash, requestedAt: now, requestId: "test" };
+    service.publicClient = { getTransactionReceipt: async () => ({ status: "success" }) };
+    service.read = async (_label: string, request: any) => {
+      assert.equal(request.functionName, candidate.surface === "clash" ? "createdClash" : "createdMarket");
+      assert.deepEqual(request.args, candidate.surface === "clash" ? [candidate.terms![0], candidate.terms![3], candidate.terms![5]] : [candidate.terms![0], candidate.terms![2], candidate.terms![3], candidate.terms![4]]);
+      return { created: true, marketId: 71n };
+    };
+    assert.equal(await service.reconcilePending(), true);
+    assert.equal(service.state.creations.length, 1);
+    assert.equal(service.state.creations[0].surface, candidate.surface);
+    assert.equal(service.state.creations[0].expectedMarketId, "71");
+    assert.equal(service.state.pending, undefined);
+    await service.reconcilePending();
+    assert.equal(service.state.creations.length, 1);
+  }
+});
+
+test("unhealthy cached metadata cannot create candidates", async () => {
+  const service = harness();
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ stocks: [{ hasNav: true }], feedHealthy: false }));
+    assert.deepEqual(await service.cachedCreationData("/api/stocks/list", "stocks"), []);
+    globalThis.fetch = async () => new Response(JSON.stringify({ stocks: [{ hasNav: true }] }));
+    assert.deepEqual(await service.cachedCreationData("/api/stocks/list", "stocks"), []);
+  } finally { globalThis.fetch = originalFetch; }
 });

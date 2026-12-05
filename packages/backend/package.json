@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "bots:setup": "node scripts/house-bots-setup.mjs",
+    "bots:identities": "node scripts/house-bots-identities.mjs",
+    "bots:sessions": "node scripts/house-bots-sessions.mjs",
     "bots:start": "tsx src/houseBotsWorker.ts",
-    "bots:test": "tsx --test src/services/houseBot*.test.ts",
+    "bots:test": "tsx --test src/services/houseBot*.test.ts scripts/house-bots-identities.test.mjs scripts/house-bots-sessions.test.mjs",
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",

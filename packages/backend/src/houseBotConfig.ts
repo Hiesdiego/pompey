@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEther } from "viem";
+import { config } from "./config.js";
 
 // Same env resolution as config.ts: the package .env, independent of cwd.
 loadDotenv({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env") });
@@ -47,6 +48,9 @@ function optionalBool(name: string, fallback: boolean): boolean {
 export interface HouseBotWalletConfig {
   /** Privy wallet id (the id returned by wallets().create). */
   walletId: string;
+  /** Optional user record linked to this wallet; not proof of an active session. */
+  privyUserId?: string;
+  displayName?: string;
   address: `0x${string}`;
   /** Profile username: canonical lowercase, same rules as real users
    *  (^[a-z0-9_]{3,20}$, unique across the profiles table). */
@@ -97,7 +101,7 @@ function parseWallets(name: string): HouseBotWalletConfig[] {
       throw new Error(`[houseBotConfig] ${name} registers address ${address} twice`);
     }
     seenAddresses.add(address);
-    if (typeof e.username !== "string" || !USERNAME_RE.test(e.username) || !e.username.startsWith("house_bot_")) {
+    if (typeof e.username !== "string" || !USERNAME_RE.test(e.username)) {
       throw new Error(
         `[houseBotConfig] ${name}[${i}] has an invalid username (^[a-z0-9_]{3,20}$): ${String(e.username)}`
       );
@@ -120,6 +124,8 @@ function parseWallets(name: string): HouseBotWalletConfig[] {
     }
     return {
       walletId: e.walletId.trim(),
+      privyUserId: e.privyUserId,
+      displayName: e.displayName,
       address,
       username: e.username,
       favouriteTeamId: e.favouriteTeamId,
@@ -206,27 +212,25 @@ export const houseBotConfig = {
    *  creation (claims are housekeeping, capped separately per pass).
    *  Attempts count against every cap whether they land or revert, so
    *  a broken target cannot loop. */
-  maxActionsPerPass: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_PASS", 2),
+  maxActionsPerPass: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_PASS", 4),
   maxActionsPerBotPerDay: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_BOT_PER_DAY", 12),
-  maxActionsPerDay: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_DAY", 150),
+  maxActionsPerDay: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_DAY", 300),
   maxFillsPerTargetPerDay: optionalInt("HOUSE_BOT_MAX_FILLS_PER_TARGET_PER_DAY", 2),
 
   /** Total TICK committed per UTC day across all bots and surfaces:
    *  stake amounts plus the 250 TICK creation seed per created market. */
-  dailyBudgetTick: optionalInt("HOUSE_BOT_DAILY_BUDGET_TICK", 5_000),
+  dailyBudgetTick: optionalInt("HOUSE_BOT_DAILY_BUDGET_TICK", 15_000),
 
-  /** Market creation (MarketFactory.createMarket on the current
-   *  factory). Each creation costs the 250 TICK CREATION_SEED, counts
-   *  as one action for the creating bot and the fleet, and deducts the
-   *  seed from the daily TICK budget. Templates are MarketFactory ids:
-   *  0 TOP_GAINER, 1 CHAMPION, 2 H2H, 3 TARGET, 4 SPREAD. The default
-   *  set mirrors what the create page offers (H2H is disabled in the
-   *  UI, CHAMPION is a one-per-season term usually already taken). */
+  /** Creation across configured crypto, stock and clash factories.
+   * Seeds share the daily TICK budget; one creation per interval rotates types.
+   * Crypto template ids: 0 TOP_GAINER, 1 CHAMPION, 2 H2H, 3 TARGET, 4 SPREAD. */
   creations: {
     enabled: optionalBool("HOUSE_BOTS_CREATE_MARKETS", true),
+    intervalSeconds: optionalInt("HOUSE_BOT_CREATION_INTERVAL_SECONDS", 1800),
+    dataApiUrl: optional("HOUSE_BOT_DATA_API_URL", `http://127.0.0.1:${config.port}`),
     maxCreationsPerBotPerDay: optionalInt("HOUSE_BOT_MAX_CREATIONS_PER_BOT_PER_DAY", 1),
-    maxCreationsPerDay: optionalInt("HOUSE_BOT_MAX_CREATIONS_PER_DAY", 8),
-    templates: parseTemplateList("HOUSE_BOT_CREATION_TEMPLATES", [0, 3, 4]),
+    maxCreationsPerDay: optionalInt("HOUSE_BOT_MAX_CREATIONS_PER_DAY", 16),
+    templates: parseTemplateList("HOUSE_BOT_CREATION_TEMPLATES", [0, 1, 2, 3, 4]),
   },
 
   /** Gas-aware dormancy: a bot whose ETH balance falls below

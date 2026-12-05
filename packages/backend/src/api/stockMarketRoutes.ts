@@ -129,7 +129,7 @@ export function buildStockMarketRouter(deps: StockMarketApiDeps): Router {
     // Served synchronously from the poller's in-memory cache; this
     // handler never triggers an upstream call (bandwidth hard cap).
     res.setHeader("Cache-Control", "public, max-age=15");
-    res.json({ stocks: deps.listService.getStocks() });
+    res.json({ stocks: deps.listService.getStocks(), feedHealthy: deps.listService.isFeedHealthy() });
   });
 
   router.get("/api/stocks/markets", async (req: Request, res: Response) => {
