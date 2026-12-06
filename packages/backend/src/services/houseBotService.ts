@@ -24,6 +24,7 @@ import type { PriceFeed } from "./priceFeed.js";
 import { HouseBotPrivy, type PrivySendResult } from "./houseBotPrivy.js";
 import { HouseBotProfiles } from "./houseBotProfiles.js";
 import {
+  hasStakeOpportunity,
   rotateCreations,
   houseDayKey,
   nextActionDelayMs,
@@ -583,6 +584,8 @@ interface HouseState {
   version: 2;
   bots: BotRegistryEntry[];
   fillsByDay: Record<string, Record<string, number>>;
+  stakeAttemptsByDay?: Record<string, Record<string, Record<string, number>>>;
+  lastStakeAttemptByKey?: Record<string, number>;
   spentByDay: Record<string, string>;
   /** Action counts (stakes + creations; attempts included). */
   actionsByDay: Record<string, number>;
@@ -719,6 +722,13 @@ export class HouseBotService {
       activeBots: activeBotLimit(),
       tickSeconds: houseBotConfig.tickSeconds,
       stakeBandTick: [houseBotConfig.minStakeTick, houseBotConfig.maxStakeTick],
+      stakeStrategy: {
+        repeatStakes: houseBotConfig.allowRepeatStakes,
+        favouriteWeightPercent: houseBotConfig.favouriteWeightPercent,
+        targetCooldownSeconds: houseBotConfig.targetCooldownSeconds,
+        maxAttemptsPerTargetPerDay: houseBotConfig.maxFillsPerTargetPerDay,
+        maxAttemptsPerBotPerTargetPerDay: houseBotConfig.maxStakesPerBotPerTargetPerDay,
+      },
       maxActionsPerPass: houseBotConfig.maxActionsPerPass,
       maxActionsPerBotPerDay: houseBotConfig.maxActionsPerBotPerDay,
       maxActionsPerDay: houseBotConfig.maxActionsPerDay,
@@ -846,6 +856,7 @@ export class HouseBotService {
     const keepDay = (day: string) => day === today || day === yesterday;
     for (const map of [
       this.state.fillsByDay,
+      this.state.stakeAttemptsByDay ?? {},
       this.state.spentByDay,
       this.state.actionsByDay,
       this.state.actionsByBotDay,
@@ -863,6 +874,12 @@ export class HouseBotService {
       const day = key.slice(0, 10);
       if (!keepDay(day)) {
         delete this.state.creationAttempts[key];
+        this.stateDirty = true;
+      }
+    }
+    for (const [key, at] of Object.entries(this.state.lastStakeAttemptByKey ?? {})) {
+      if (nowMs - at > Math.max(7 * 86400000, houseBotConfig.targetCooldownSeconds * 1000)) {
+        delete this.state.lastStakeAttemptByKey![key];
         this.stateDirty = true;
       }
     }
@@ -953,7 +970,7 @@ export class HouseBotService {
     for (const item of items) {
       const values = totals.slice(offset, offset + item.outcomeCount);
       offset += item.outcomeCount;
-      if (values.length === item.outcomeCount && values.every(value => typeof value === "bigint") && values.some(value => value === 0n)) candidates.push({ surface: item.surface, key: item.key, targetId: item.targetId, closesAtMs: item.closesAtMs, totals: values as bigint[] });
+      if (values.length === item.outcomeCount && values.every(value => typeof value === "bigint") && hasStakeOpportunity(values as bigint[], houseBotConfig.allowRepeatStakes)) candidates.push({ surface: item.surface, key: item.key, targetId: item.targetId, closesAtMs: item.closesAtMs, totals: values as bigint[] });
     }
     return candidates;
   }
@@ -996,7 +1013,7 @@ export class HouseBotService {
       if (firstOpenFixtureId === undefined) firstOpenFixtureId = id;
       if (!open) continue;
       const totals = [pool.totalHome, pool.totalDraw, pool.totalAway];
-      if (!totals.some((t) => t === 0n)) continue;
+      if (!hasStakeOpportunity(totals, houseBotConfig.allowRepeatStakes)) continue;
       candidates.push({
         surface: opts.surface,
         key,
@@ -1078,7 +1095,7 @@ export class HouseBotService {
       const closeSec = m.bettingCloseTime > 0 ? m.bettingCloseTime : m.endTime;
       if (nowSec >= closeSec) continue;
       const totals = m.outcomeTotals.map((t) => BigInt(t));
-      if (!totals.some((t) => t === 0n)) continue;
+      if (!hasStakeOpportunity(totals, houseBotConfig.allowRepeatStakes)) continue;
       candidates.push({
         surface: "crypto-market",
         key,
@@ -1514,8 +1531,22 @@ export class HouseBotService {
     return true;
   }
 
-  /** Pick a bot for a fill: shuffled order, first eligible bot with
-   *  no open stake of ours on that target + outcome. */
+  /** Count confirmed legacy entries until a persisted attempt counter exists. */
+  private botTargetAttempts(day: string, key: string, address: string): number {
+    return this.state.stakeAttemptsByDay?.[day]?.[key]?.[address] ??
+      this.state.stakes.filter(s => s.key === key && s.bot === address && houseDayKey(s.at) === day).length;
+  }
+
+  private recordStakeAttempt(day: string, fill: PlannedFill, bot: BotWallet, now: number): void {
+    const count = this.botTargetAttempts(day, fill.key, bot.address);
+    const byDay = (this.state.stakeAttemptsByDay ??= {});
+    const byTarget = (byDay[day] ??= {});
+    (byTarget[fill.key] ??= {})[bot.address] = count + 1;
+    (this.state.lastStakeAttemptByKey ??= {})[fill.key] = now;
+    this.stateDirty = true;
+  }
+
+  /** Repeat stakes are bounded per bot and target, including failed attempts. */
   private pickBot(day: string, fill: PlannedFill): BotWallet | null {
     const order = [...this.activeBots()];
     for (let i = order.length - 1; i > 0; i--) {
@@ -1531,7 +1562,8 @@ export class HouseBotService {
           s.outcome === fill.outcome &&
           s.status === "open"
       );
-      if (already) continue;
+      if (already && !houseBotConfig.allowRepeatStakes) continue;
+      if (this.botTargetAttempts(day, fill.key, bot.address) >= houseBotConfig.maxStakesPerBotPerTargetPerDay) continue;
       return bot;
     }
     return null;
@@ -1831,6 +1863,8 @@ export class HouseBotService {
     this.pruneState(nowMs);
     const day = houseDayKey(nowMs);
     const fillsToday = new Map<string, number>(Object.entries(this.state.fillsByDay[day] ?? {}));
+    const lastAttempts = new Map<string, number>(Object.entries(this.state.lastStakeAttemptByKey ?? {}));
+    for (const stake of this.state.stakes) lastAttempts.set(stake.key, Math.max(lastAttempts.get(stake.key) ?? 0, stake.at));
     let spentTodayWei = BigInt(this.state.spentByDay[day] ?? "0");
     let actionsLeft = Math.min(
       houseBotConfig.maxActionsPerPass,
@@ -1942,11 +1976,18 @@ export class HouseBotService {
       const budgetLeft = BigInt(houseBotConfig.dailyBudgetTick) * TICK_WEI - spentTodayWei - (creationReserve ? CREATION_SEED_WEI : 0n);
       if (budgetLeft < minStakeWei) break;
       const fills = planFills(
-        group.candidates,
-        { fillsTodayByKey: fillsToday },
+        // Empty targets first, then partly funded targets, then covered pools.
+        // Fixture groups retain their existing rotation against other surfaces.
+        [...group.candidates].sort((a, b) => {
+          const priority = (c: FillCandidate) => c.totals.every(t => t === 0n) ? 0 : c.totals.some(t => t === 0n) ? 1 : 2;
+          return priority(a) - priority(b);
+        }),
+        { fillsTodayByKey: fillsToday, lastAttemptAtByKey: lastAttempts, nowMs: Date.now(), targetCooldownMs: houseBotConfig.targetCooldownSeconds * 1000 },
         {
           maxActions: Math.max(0, actionsLeft - creationReserve),
           maxFillsPerTargetPerDay: houseBotConfig.maxFillsPerTargetPerDay,
+          allowRepeatStakes: houseBotConfig.allowRepeatStakes,
+          favouriteWeightPercent: houseBotConfig.favouriteWeightPercent,
           dailyBudgetWei: budgetLeft,
           minStakeWei,
           maxStakeWei,
@@ -1973,6 +2014,8 @@ export class HouseBotService {
         this.state.fillsByDay[day] = Object.fromEntries(fillsToday);
         this.state.spentByDay[day] = spentTodayWei.toString();
         this.recordAction(day, bot);
+        this.recordStakeAttempt(day, fill, bot, Date.now());
+        lastAttempts.set(fill.key, this.state.lastStakeAttemptByKey![fill.key]);
         this.stateDirty = true;
         this.saveState();
 

@@ -215,7 +215,15 @@ export const houseBotConfig = {
   maxActionsPerPass: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_PASS", 4),
   maxActionsPerBotPerDay: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_BOT_PER_DAY", 12),
   maxActionsPerDay: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_DAY", 300),
-  maxFillsPerTargetPerDay: optionalInt("HOUSE_BOT_MAX_FILLS_PER_TARGET_PER_DAY", 2),
+  maxFillsPerTargetPerDay: optionalInt("HOUSE_BOT_MAX_FILLS_PER_TARGET_PER_DAY", 6),
+  allowRepeatStakes: optionalBool("HOUSE_BOT_ALLOW_REPEAT_STAKES", true),
+  favouriteWeightPercent: (() => {
+    const n = Number(optional("HOUSE_BOT_FAVOURITE_WEIGHT_PERCENT", "70"));
+    if (!Number.isInteger(n) || n < 0 || n > 100) throw new Error("HOUSE_BOT_FAVOURITE_WEIGHT_PERCENT must be an integer from 0 to 100");
+    return n;
+  })(),
+  targetCooldownSeconds: optionalInt("HOUSE_BOT_TARGET_COOLDOWN_SECONDS", 900),
+  maxStakesPerBotPerTargetPerDay: optionalInt("HOUSE_BOT_MAX_STAKES_PER_BOT_PER_TARGET_PER_DAY", 3),
 
   /** Total TICK committed per UTC day across all bots and surfaces:
    *  stake amounts plus the 250 TICK creation seed per created market. */

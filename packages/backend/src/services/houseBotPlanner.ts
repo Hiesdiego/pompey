@@ -1,27 +1,18 @@
 /**
  * House bot planner: the pure decision core of the house bots (see
  * houseBotConfig.ts for what the bots are). This v2 file extends the
- * v1 planner with market-creation planning and action pacing; the
- * stake-fill behaviour is unchanged.
+ * v1 planner with market creation, repeat staking and action pacing.
  *
  * This module is deliberately free of chain, config and IO imports so
  * the strategy can be unit-tested in isolation (houseBotPlanner.test.ts)
  * and so the service (houseBotService.ts) stays a thin shell of reads
  * and writes around it.
  *
- * STAKE STRATEGY, in one paragraph: a target (fixture, market or
- * clash) is "needy" when at least one of its outcomes has zero TICK
- * staked on it (the protocol seed does not count: on the league pools
- * the seed sits outside the outcome totals, and on the factories it is
- * unallocated until settlement, so an all-zero target is a market with
- * no other side). For each needy target, in the urgency order the
- * caller scanned them, the planner fills exactly ONE empty outcome per
- * pass with one random-sized stake inside the configured band.
- * Per-target daily caps, per-bot and global daily action caps (the
- * service enforces the per-bot ones at execution time), a global
- * daily TICK budget and a per-pass action cap bound the fleet's
- * footprint; which bot wallet sends an action is the service's choice,
- * not the planner's.
+ * STAKE STRATEGY: fill empty outcomes first. When repeat staking is
+ * enabled, fully funded targets remain eligible and selection favours
+ * outcomes with the largest existing stake. This reflects pool popularity,
+ * not an independent probability forecast. Per-target attempt caps, cooldowns,
+ * per-bot limits and the shared daily budget bound additional exposure.
  *
  * CREATION STRATEGY: the service proposes candidate markets (template
  * plus fully encoded params, already checked against the factory's
@@ -67,6 +58,8 @@ export interface PlannedFill {
 }
 
 export interface PlannerLimits {
+  allowRepeatStakes?: boolean;
+  favouriteWeightPercent?: number;
   maxActions: number;
   maxFillsPerTargetPerDay: number;
   /** Remaining daily budget in wei; planned fills deduct from it. */
@@ -80,6 +73,9 @@ export interface PlannerState {
    *  attempts both count, so a target whose stake keeps reverting
    *  cannot burn gas in a loop). */
   fillsTodayByKey: ReadonlyMap<string, number>;
+  lastAttemptAtByKey?: ReadonlyMap<string, number>;
+  nowMs?: number;
+  targetCooldownMs?: number;
 }
 
 /** UTC day key (YYYY-MM-DD) for the daily caps and budget. */
@@ -102,24 +98,29 @@ export function emptyOutcomes(totals: readonly bigint[]): number[] {
   return out;
 }
 
-/**
- * Plan one pass of fills. `candidates` must already be in urgency
- * order (the service scans clashes first: their staking closes at
- * windowStart, the hardest deadline). `rng` returns [0, 1) and is
- * injected so tests are deterministic.
- *
- * Rules:
- * - A candidate with no empty outcome is skipped (never top up a
- *   target that already has every side covered).
- * - One fill per candidate per pass, on a uniformly random empty
- *   outcome.
- * - Amount is a uniform random whole-TICK value in
- *   [minStakeWei, maxStakeWei]; if the remaining daily budget cannot
- *   cover the drawn amount, the amount is clamped down to the
- *   remaining budget when that still meets the minimum stake,
- *   otherwise the candidate is skipped.
- * - A candidate at its daily fill cap is skipped.
- * - Planning stops at maxActions fills.
+/** Valid totals are required even when repeat staking is enabled. */
+export function hasStakeOpportunity(totals: readonly bigint[], allowRepeatStakes: boolean): boolean {
+  return totals.length >= 2 && totals.every(total => total >= 0n) &&
+    (allowRepeatStakes || totals.some(total => total === 0n));
+}
+
+/** Empty sides take priority; funded pools can favour their most-backed side.
+ * The remaining probability selects a non-favourite side. Ties are uniform.
+ */
+export function chooseStakeOutcome(totals: readonly bigint[], favouriteWeightPercent: number, rng: () => number): number {
+  const pick = (indices: number[]) => indices[Math.min(indices.length - 1, Math.floor(rng() * indices.length))];
+  const empty = emptyOutcomes(totals);
+  if (empty.length) return pick(empty);
+  const maximum = totals.reduce((a, b) => a > b ? a : b, 0n);
+  const favourites = totals.map((_, i) => i).filter(i => totals[i] === maximum);
+  const others = totals.map((_, i) => i).filter(i => totals[i] !== maximum);
+  if (!others.length) return pick(favourites);
+  return pick(rng() * 100 < favouriteWeightPercent ? favourites : others);
+}
+
+/** Plan at most one stake per target per pass, respecting caps, cooldowns
+ * and budget. Caller ordering supplies target priority. Reverted attempts
+ * count too; the executor persists counters before approvals or sends.
  */
 export function planFills(
   candidates: readonly FillCandidate[],
@@ -129,6 +130,7 @@ export function planFills(
 ): PlannedFill[] {
   const fills: PlannedFill[] = [];
   let budgetLeft = limits.dailyBudgetWei;
+  const seen = new Set<string>();
   const tickWei = 10n ** 18n;
   const minWhole = limits.minStakeWei / tickWei;
   const maxWhole = limits.maxStakeWei / tickWei;
@@ -137,13 +139,16 @@ export function planFills(
     if (fills.length >= limits.maxActions) break;
     if (budgetLeft < limits.minStakeWei) break;
 
+    if (seen.has(candidate.key)) continue;
+    seen.add(candidate.key);
+    if (!hasStakeOpportunity(candidate.totals, limits.allowRepeatStakes ?? false)) continue;
+    const lastAttempt = state.lastAttemptAtByKey?.get(candidate.key);
+    if (lastAttempt !== undefined && state.nowMs !== undefined &&
+        state.nowMs - lastAttempt < (state.targetCooldownMs ?? 0)) continue;
     const usedToday = state.fillsTodayByKey.get(candidate.key) ?? 0;
     if (usedToday >= limits.maxFillsPerTargetPerDay) continue;
 
-    const empties = emptyOutcomes(candidate.totals);
-    if (empties.length === 0) continue;
-
-    const outcome = empties[Math.min(empties.length - 1, Math.floor(rng() * empties.length))];
+    const outcome = chooseStakeOutcome(candidate.totals, limits.favouriteWeightPercent ?? 70, rng);
 
     let whole = minWhole;
     if (maxWhole > minWhole) {

@@ -6,6 +6,8 @@ import { STOCK_CREATION_ABI, CLASH_CREATION_ABI, externalCreationCandidates } fr
 process.env.BACKEND_SIGNER_PRIVATE_KEY = `0x${"01".repeat(32)}`;
 process.env.MARKET_FACTORY_ADDRESS = `0x${"11".repeat(20)}`;
 process.env.HOUSE_BOTS_CLAIMS = "true";
+process.env.HOUSE_BOT_ALLOW_REPEAT_STAKES = "true";
+process.env.HOUSE_BOT_MAX_STAKES_PER_BOT_PER_TARGET_PER_DAY = "3";
 process.env.STOCK_MARKET_FACTORY_ADDRESS = `0x${"44".repeat(20)}`;
 process.env.ARENA_CLASH_FACTORY_ADDRESS = `0x${"55".repeat(20)}`;
 const { HouseBotService, REGISTRY_READ_ABI } = await import("./houseBotService.js");
@@ -202,4 +204,64 @@ test("unhealthy cached metadata cannot create candidates", async () => {
     globalThis.fetch = async () => new Response(JSON.stringify({ stocks: [{ hasNav: true }] }));
     assert.deepEqual(await service.cachedCreationData("/api/stocks/list", "stocks"), []);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test("funded outcomes remain discoverable across fixtures, direct market reads and cached markets", async () => {
+  const service = harness();
+  service.terminalTargets = new Set();
+  service.lastRpcAt = 0;
+  service.read = async () => 1n;
+  service.publicClient = { multicall: async () => [
+    { status: "success", result: { settled: false, voided: false, totalHome: 100n, totalDraw: 20n, totalAway: 10n } },
+    { status: "success", result: true },
+  ] };
+  for (const stock of [false, true]) {
+    const group = await service.scanFixtures({ surface: stock ? "stock-fixture" : "crypto-fixture", registry: factory, pool: factory, seasonId: 1n, stock });
+    assert.equal(group.candidates.length, 1);
+    assert.deepEqual(group.candidates[0].totals, [100n, 20n, 10n]);
+  }
+  service.batchRead = async () => [100n, 20n];
+  for (const surface of ["crypto-market", "stock-market", "clash"]) {
+    const result = await service.candidateTotals([{ surface, key: `${surface}:1`, targetId: 1n, closesAtMs: Date.now() + 10000, outcomeCount: 2, address: factory, abi: [] }]);
+    assert.equal(result.length, 1);
+  }
+  service.chainCache = { getMarkets: async () => ({ markets: [{ id: "1", state: 0, bettingCloseTime: Math.floor(Date.now() / 1000) + 10000, outcomeTotals: ["100", "20"] }] }) };
+  assert.equal((await service.scanMarketsViaCache(factory)).candidates.length, 1);
+});
+
+test("a bot can add to its position, but persisted attempts cap retries after restart", () => {
+  const service = harness();
+  const now = Date.now();
+  const day = new Date(now).toISOString().slice(0, 10);
+  service.state.actionsByDay = {};
+  service.state.actionsByBotDay = {};
+  const bot = service.bots[0];
+  bot.tickBalanceWei = 1000n * 10n ** 18n;
+  const entry = { ...record(1), at: now - 1000 };
+  service.state.stakes = [entry];
+  const fill = { key: entry.key, surface: entry.surface, targetId: 1n, outcome: 0, amountWei: 25n * 10n ** 18n };
+  assert.equal(service.pickBot(day, fill), bot);
+  assert.equal(service.botTargetAttempts(day, fill.key, address), 1);
+  service.recordStakeAttempt(day, fill, bot, now);
+  assert.equal(service.botTargetAttempts(day, fill.key, address), 2);
+  const restarted = harness();
+  restarted.state = JSON.parse(JSON.stringify(service.state));
+  restarted.bots = service.bots;
+  assert.equal(restarted.pickBot(day, fill), bot);
+  restarted.recordStakeAttempt(day, fill, bot, now + 1);
+  assert.equal(restarted.pickBot(day, fill), null);
+  assert.equal(restarted.state.lastStakeAttemptByKey[fill.key], now + 1);
+  assert.equal(restarted.botTargetAttempts("2099-01-01", fill.key, address), 0);
+});
+
+test("one aggregate claim closes all repeat stake entries without duplicate sends", async () => {
+  const service = harness();
+  service.state.stakes = [record(1), record(1), record(1)];
+  service.claimableStatus = async () => "claimed";
+  service.read = async () => false;
+  let claims = 0;
+  service.executeClaim = async () => { claims++; return true; };
+  await service.claimSweep(Date.now());
+  assert.equal(claims, 1);
+  assert.ok(service.state.stakes.every((s: any) => s.status === "claimed"));
 });

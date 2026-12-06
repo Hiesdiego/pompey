@@ -68,7 +68,7 @@ test("houseDayKey is the UTC calendar day", () => {
   assert.equal(houseDayKey(Date.UTC(2026, 11, 1, 0, 1)), "2026-12-01");
 });
 
-test("a fully covered target is never topped up", () => {
+test("a fully covered target is skipped when repeat staking is disabled", () => {
   const fills = planFills(
     [candidate({ totals: [10n * TICK, 5n * TICK] })],
     { fillsTodayByKey: new Map() },
@@ -143,6 +143,38 @@ test("the daily budget clamps the last fill, then blocks the rest", () => {
     () => 0
   );
   assert.equal(blocked.length, 0);
+});
+
+test("repeat stakes can back a funded favourite or another funded side", () => {
+  const row = candidate({ totals: [90n * TICK, 10n * TICK] });
+  const repeat = limits({ allowRepeatStakes: true, favouriteWeightPercent: 70 });
+  assert.equal(planFills([row], { fillsTodayByKey: new Map() }, repeat, seqRng([0.1, 0, 0]))[0].outcome, 0);
+  assert.equal(planFills([row], { fillsTodayByKey: new Map() }, repeat, seqRng([0.9, 0, 0]))[0].outcome, 1);
+  assert.equal(planFills([row], { fillsTodayByKey: new Map() }, { ...repeat, dailyBudgetWei: 20n * TICK }, () => 0).length, 0);
+  assert.equal(planFills([row], { fillsTodayByKey: new Map([[row.key, 2]]) }, repeat, () => 0).length, 0);
+});
+
+test("empty outcomes still take priority and funded ties are uniform", () => {
+  const repeat = limits({ allowRepeatStakes: true, favouriteWeightPercent: 100 });
+  assert.equal(planFills([candidate({ totals: [100n * TICK, 0n] })], { fillsTodayByKey: new Map() }, repeat, () => 0)[0].outcome, 1);
+  assert.equal(planFills([candidate({ totals: [10n, 10n, 10n] })], { fillsTodayByKey: new Map() }, repeat, seqRng([0.9, 0]))[0].outcome, 2);
+});
+
+test("repeat cooldown survives a daily counter reset and expires at its boundary", () => {
+  const row = candidate({ totals: [10n, 20n] });
+  const state = { fillsTodayByKey: new Map<string, number>(), lastAttemptAtByKey: new Map([[row.key, 1000]]), nowMs: 1999, targetCooldownMs: 1000 };
+  const repeat = limits({ allowRepeatStakes: true });
+  assert.equal(planFills([row], state, repeat, () => 0).length, 0);
+  assert.equal(planFills([row], { ...state, nowMs: 2000 }, repeat, () => 0).length, 1);
+});
+
+test("invalid totals and duplicate targets cannot produce repeated sends", () => {
+  const repeat = limits({ allowRepeatStakes: true });
+  for (const totals of [[], [1n], [10n, -1n]]) {
+    assert.equal(planFills([candidate({ totals })], { fillsTodayByKey: new Map() }, repeat, () => 0).length, 0);
+  }
+  const row = candidate({ totals: [10n, 20n] });
+  assert.equal(planFills([row, row], { fillsTodayByKey: new Map() }, repeat, () => 0).length, 1);
 });
 
 // ---------------------------------------------------------------------------
