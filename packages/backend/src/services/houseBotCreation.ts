@@ -10,6 +10,10 @@ export const STOCK_CREATION_ABI = parseAbi([
 export const CLASH_CREATION_ABI = parseAbi([
   "function createClash(address,string,uint8,address,string,uint64,bool,string) returns (uint256)",
   "function createdClash(address,address,uint64) view returns (bool created,uint256 marketId)",
+  "function activeClash(address,address,uint64) view returns (bool created,uint256 marketId)",
+]);
+export const CLASH_CREATED_EVENT_ABI = parseAbi([
+  "event ClashCreated(uint256 indexed clashId,address indexed memeToken,address indexed creator,address opponentToken,string memeSymbol,uint8 opponentKind,string opponentSymbol,string creatorName,uint64 windowStart,uint64 windowEnd,uint64 windowDuration,bool cupTie)",
 ]);
 export const MAX_TARGET_TIME = 1798761599n;
 const seedWei = 250n * 10n ** 18n;
@@ -36,7 +40,10 @@ export function externalCreationCandidates(stocks: StockListEntry[], memes: Aren
   }
   const eligible = shuffled(memes.filter(m => m.creationEnabled && validAddress(m.address) && symbolOK(m.symbol) &&
     Number.isFinite(m.priceUsd) && Number(m.priceUsd) > 0 && m.liquidityUsd >= 5000));
-  if (clashFactory) for (const meme of eligible.slice(0, 3)) {
+  let proposedMemes = 0;
+  if (clashFactory) for (const meme of eligible) {
+    if (proposedMemes >= 3) break;
+    const before = out.length;
     const stock = freshStocks.find(s => s.contractAddress.toLowerCase() === meme.pairedStock?.address.toLowerCase());
     const derby = eligible.find(m => m.address.toLowerCase() !== meme.address.toLowerCase() &&
       m.pairedStock?.address && m.pairedStock.address.toLowerCase() === meme.pairedStock?.address.toLowerCase());
@@ -51,6 +58,7 @@ export function externalCreationCandidates(stocks: StockListEntry[], memes: Aren
           label: `CLASH ${meme.symbol}/${opponent.symbol} ${duration === 3600n ? "blitz" : "standard"}` });
       }
     }
+    if (out.length > before) proposedMemes++;
   }
   return out;
 }

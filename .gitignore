@@ -37,3 +37,5 @@ packages/backend/data/
 !packages/contracts/scripts/StockSeedFixtures.ts
 frontend/db
 *migrations
+
+!packages/backend/scripts/house-bots-deploy-export.mjs

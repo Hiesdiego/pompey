@@ -190,9 +190,9 @@ export const houseBotConfig = {
 
   /** How often the service runs its central scan pass. One scan serves
    *  the whole fleet; bots never poll individually. */
-  tickSeconds: optionalInt("HOUSE_BOT_TICK_SECONDS", 600),
-  scanPageSize: optionalInt("HOUSE_BOT_SCAN_PAGE_SIZE", 20),
-  balanceRefreshSeconds: optionalInt("HOUSE_BOT_BALANCE_REFRESH_SECONDS", 3600),
+  tickSeconds: optionalInt("HOUSE_BOT_TICK_SECONDS", 120),
+  scanPageSize: optionalInt("HOUSE_BOT_SCAN_PAGE_SIZE", 40),
+  balanceRefreshSeconds: optionalInt("HOUSE_BOT_BALANCE_REFRESH_SECONDS", 1800),
   rpcGapMs: optionalInt("HOUSE_BOT_RPC_GAP_MS", 1000),
 
   /** Stake size band, whole TICK. Every fill is a uniform random whole
@@ -204,17 +204,17 @@ export const houseBotConfig = {
   /** Anti-spam pacing: the executor sends actions one at a time and
    *  waits at least minActionGapMs plus a uniform random jitter of up
    *  to actionJitterMs between sends, so the fleet never bursts. */
-  minActionGapMs: optionalInt("HOUSE_BOT_MIN_ACTION_GAP_MS", 60_000),
-  actionJitterMs: optionalInt("HOUSE_BOT_ACTION_JITTER_MS", 30_000),
+  minActionGapMs: optionalInt("HOUSE_BOT_MIN_ACTION_GAP_MS", 10_000),
+  actionJitterMs: optionalInt("HOUSE_BOT_ACTION_JITTER_MS", 5_000),
 
   /** Work caps. maxActionsPerPass bounds one scan pass; the daily caps
    *  bound the fleet per UTC day. An "action" is a stake or a market
    *  creation (claims are housekeeping, capped separately per pass).
    *  Attempts count against every cap whether they land or revert, so
    *  a broken target cannot loop. */
-  maxActionsPerPass: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_PASS", 4),
-  maxActionsPerBotPerDay: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_BOT_PER_DAY", 12),
-  maxActionsPerDay: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_DAY", 300),
+  maxActionsPerPass: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_PASS", 8),
+  maxActionsPerBotPerDay: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_BOT_PER_DAY", 24),
+  maxActionsPerDay: optionalInt("HOUSE_BOT_MAX_ACTIONS_PER_DAY", 2000),
   maxFillsPerTargetPerDay: optionalInt("HOUSE_BOT_MAX_FILLS_PER_TARGET_PER_DAY", 6),
   allowRepeatStakes: optionalBool("HOUSE_BOT_ALLOW_REPEAT_STAKES", true),
   favouriteWeightPercent: (() => {
@@ -227,17 +227,17 @@ export const houseBotConfig = {
 
   /** Total TICK committed per UTC day across all bots and surfaces:
    *  stake amounts plus the 250 TICK creation seed per created market. */
-  dailyBudgetTick: optionalInt("HOUSE_BOT_DAILY_BUDGET_TICK", 15_000),
+  dailyBudgetTick: optionalInt("HOUSE_BOT_DAILY_BUDGET_TICK", 125_000),
 
   /** Creation across configured crypto, stock and clash factories.
    * Seeds share the daily TICK budget; one creation per interval rotates types.
    * Crypto template ids: 0 TOP_GAINER, 1 CHAMPION, 2 H2H, 3 TARGET, 4 SPREAD. */
   creations: {
     enabled: optionalBool("HOUSE_BOTS_CREATE_MARKETS", true),
-    intervalSeconds: optionalInt("HOUSE_BOT_CREATION_INTERVAL_SECONDS", 1800),
+    intervalSeconds: optionalInt("HOUSE_BOT_CREATION_INTERVAL_SECONDS", 300),
     dataApiUrl: optional("HOUSE_BOT_DATA_API_URL", `http://127.0.0.1:${config.port}`),
     maxCreationsPerBotPerDay: optionalInt("HOUSE_BOT_MAX_CREATIONS_PER_BOT_PER_DAY", 1),
-    maxCreationsPerDay: optionalInt("HOUSE_BOT_MAX_CREATIONS_PER_DAY", 16),
+    maxCreationsPerDay: optionalInt("HOUSE_BOT_MAX_CREATIONS_PER_DAY", 100),
     templates: parseTemplateList("HOUSE_BOT_CREATION_TEMPLATES", [0, 1, 2, 3, 4]),
   },
 
@@ -281,6 +281,12 @@ export const houseBotConfig = {
    *  dormancy and the claim sweep). Empty = the default
    *  packages/backend/data/house-bots-state.json. */
   statePath: optional("HOUSE_BOT_STATE_PATH", ""),
+  stateStorage: (() => {
+    const value = optional("HOUSE_BOT_STATE_STORAGE", process.env.RENDER === "true" ? "supabase" : "file");
+    if (value !== "file" && value !== "supabase") throw new Error("HOUSE_BOT_STATE_STORAGE must be file or supabase");
+    return value;
+  })(),
+  fleetId: optional("HOUSE_BOT_FLEET_ID", "base-sepolia-house-bots"),
 } as const;
 
 /** How many registered wallets are active under phased activation. */

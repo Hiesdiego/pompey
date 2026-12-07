@@ -399,6 +399,7 @@ async function main(): Promise<void> {
     return {
       status: degraded ? "degraded" : "ok",
       uptimeSec: Math.round(process.uptime()),
+      houseBots: houseBots?.status() ?? { running: false, configured: houseBotsConfigured() },
       chainEnv: config.chainEnv,
       seasonId: config.seasonId.toString(),
       signer: "configured",
@@ -419,6 +420,7 @@ async function main(): Promise<void> {
       return {
         ...cachedHealth.report,
         uptimeSec: Math.round(process.uptime()),
+        houseBots: houseBots?.status() ?? { running: false, configured: houseBotsConfigured() },
         bandwidth: meter.snapshot(),
       };
     }
@@ -609,10 +611,11 @@ async function main(): Promise<void> {
   });
 
 
-  const shutdown = (signal: string) => {
+  const shutdown = async (signal: string) => {
     logger.info("[backend] shutting down", { signal });
+    setTimeout(() => process.exit(1), 10_000).unref();
     liveWs.stop();
-    houseBots?.stop();
+    await houseBots?.stop().catch(() => logger.error("[HouseBots] shutdown journal flush failed; lease will expire"));
     jackpotCampaign.stop();
     stockLifecycle?.stop();
     stockNavPoller?.stop();
@@ -645,7 +648,6 @@ async function main(): Promise<void> {
       process.exit(0);
     });
 
-    setTimeout(() => process.exit(1), 10_000).unref();
   };
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));

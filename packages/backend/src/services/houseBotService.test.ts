@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decodeFunctionResult, encodeFunctionData, encodeAbiParameters, parseAbi, parseAbiParameters } from "viem";
-import { STOCK_CREATION_ABI, CLASH_CREATION_ABI, externalCreationCandidates } from "./houseBotCreation.js";
+import { decodeFunctionResult, encodeEventTopics, encodeFunctionData, encodeAbiParameters, parseAbi, parseAbiParameters } from "viem";
+import { STOCK_CREATION_ABI, CLASH_CREATION_ABI, CLASH_CREATED_EVENT_ABI, externalCreationCandidates } from "./houseBotCreation.js";
 
 process.env.BACKEND_SIGNER_PRIVATE_KEY = `0x${"01".repeat(32)}`;
 process.env.MARKET_FACTORY_ADDRESS = `0x${"11".repeat(20)}`;
 process.env.HOUSE_BOTS_CLAIMS = "true";
+process.env.HOUSE_BOT_SCAN_PAGE_SIZE = "20";
+process.env.HOUSE_BOT_BALANCE_REFRESH_SECONDS = "3600";
 process.env.HOUSE_BOT_ALLOW_REPEAT_STAKES = "true";
 process.env.HOUSE_BOT_MAX_STAKES_PER_BOT_PER_TARGET_PER_DAY = "3";
 process.env.STOCK_MARKET_FACTORY_ADDRESS = `0x${"44".repeat(20)}`;
@@ -24,6 +26,7 @@ function harness(): any {
   service.claimCheckedAt = new WeakMap();
   service.allowanceCache = new Map();
   service.saveState = () => {};
+  service.activeBots = () => service.bots;
   return service;
 }
 
@@ -159,6 +162,41 @@ test("a failed balance batch does not fan out to individual wallet reads", async
   assert.equal(singles, 0);
 });
 
+test("partial balance failures retain funded wallets and retry before the hourly cache expires", async () => {
+  const service = harness();
+  service.bots = [{ address, dormant: false, tickBalanceWei: 65000n, ethBalanceWei: 600000000000000n }];
+  service.batchRead = async () => [null, null];
+  service.setDormant = () => assert.fail("unknown balances must not cause dormancy");
+  await service.refreshBalancesAndAllowances([]);
+  assert.equal(service.bots[0].tickBalanceWei, 65000n);
+  assert.equal(service.bots[0].ethBalanceWei, 600000000000000n);
+  assert.equal(service.bots[0].dormant, false);
+  assert.ok(Date.now() - service.lastBalanceRefreshAt >= 3500000);
+});
+
+test("a confirmed zero gas balance still puts a wallet to sleep", async () => {
+  const service = harness();
+  service.bots[0].ethBalanceWei = 600000000000000n;
+  service.batchRead = async () => [65000n, 0n];
+  service.setDormant = (bot: any, dormant: boolean) => { bot.dormant = dormant; };
+  await service.refreshBalancesAndAllowances([]);
+  assert.equal(service.bots[0].dormant, true);
+});
+
+test("recent clash discovery revisits new ids without abandoning bounded older pages", () => {
+  const service = harness();
+  service.state.scanCursors = { clashes: "0" };
+  const first = service.scanIds("clashes", 120n, true);
+  assert.equal(first.length, 20);
+  assert.ok(first.includes(119n));
+  assert.ok(first.includes(0n));
+  const next = service.scanIds("clashes", 121n, true);
+  assert.equal(next.length, 20);
+  assert.ok(next.includes(120n));
+  assert.ok(next.includes(5n));
+  assert.equal(new Set(next.map(String)).size, 20);
+});
+
 test("allowances are read only for the selected bot and then reused", async () => {
   const service = harness();
   let reads = 0;
@@ -179,7 +217,9 @@ test("stock and clash creations recover canonical ids after a receipt interrupti
     const abi = candidate.surface === "clash" ? CLASH_CREATION_ABI : STOCK_CREATION_ABI;
     const data = encodeFunctionData({ abi, functionName: candidate.surface === "clash" ? "createClash" : "createMarket", args: [...candidate.terms!, "Test participant"] as any });
     service.state.pending = { bot: address, to: candidate.factory, data, hash, requestedAt: now, requestId: "test" };
-    service.publicClient = { getTransactionReceipt: async () => ({ status: "success" }) };
+    const logs = candidate.surface === "clash" ? [{ address: candidate.factory, topics: encodeEventTopics({ abi: CLASH_CREATED_EVENT_ABI, eventName: "ClashCreated", args: { clashId: 71n, memeToken: candidate.terms![0] as `0x${string}`, creator: address } }),
+      data: encodeAbiParameters(parseAbiParameters("address,string,uint8,string,string,uint64,uint64,uint64,bool"), [candidate.terms![3] as any, candidate.terms![1] as string, candidate.terms![2] as number, candidate.terms![4] as string, "Test participant", 1000n, 4600n, 3600n, false]) }] : [];
+    service.publicClient = { getTransactionReceipt: async () => ({ status: "success", logs }) };
     service.read = async (_label: string, request: any) => {
       assert.equal(request.functionName, candidate.surface === "clash" ? "createdClash" : "createdMarket");
       assert.deepEqual(request.args, candidate.surface === "clash" ? [candidate.terms![0], candidate.terms![3], candidate.terms![5]] : [candidate.terms![0], candidate.terms![2], candidate.terms![3], candidate.terms![4]]);
@@ -264,4 +304,21 @@ test("one aggregate claim closes all repeat stake entries without duplicate send
   await service.claimSweep(Date.now());
   assert.equal(claims, 1);
   assert.ok(service.state.stakes.every((s: any) => s.status === "claimed"));
+});
+
+
+test("historical clashes use active eligibility and keep their original settlement id", async () => {
+  const service = harness();
+  const params = encodeAbiParameters(parseAbiParameters("address,string,uint8,address,string,uint64,bool"), [address, "MEME", 0, factory, "STOCK", 3600n, false]);
+  const request = service.creationLookupRequest({ factory, surface: "clash", params, templateId: -1 }, true);
+  assert.equal(request.functionName, "activeClash");
+  service.state.creations = [{ surface: "clash", key: "old-clash", factory, params, templateId: -1, expectedMarketId: "7", at: Date.now() - 3600000, status: "open" }];
+  service.read = async (_label: string, call: any) => {
+    assert.equal(call.functionName, "clashSettlement");
+    assert.deepEqual(call.args, [7n]);
+    return { state: 2 };
+  };
+  await service.claimSweep(Date.now());
+  assert.equal(service.state.creations[0].expectedMarketId, "7");
+  assert.equal(service.state.creations[0].status, "seed-recovered");
 });

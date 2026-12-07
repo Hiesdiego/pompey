@@ -25,6 +25,7 @@ const gzipAsync = promisify(gzip);
 export interface HealthReport {
   status: "ok" | "degraded";
   uptimeSec: number;
+  houseBots?: Record<string, unknown>;
   chainEnv: string;
   seasonId: string;
   signer: "configured";

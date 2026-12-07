@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "bots:deploy-export": "node scripts/house-bots-deploy-export.mjs",
     "bots:setup": "node scripts/house-bots-setup.mjs",
     "bots:identities": "node scripts/house-bots-identities.mjs",
     "bots:sessions": "node scripts/house-bots-sessions.mjs",

@@ -344,3 +344,38 @@ and survive restarts. Existing ledger entries count toward the per-bot limit dur
 migration. One target receives at most one planned stake per pass. Global daily
 budgets, gas floors, per-bot daily limits, closed-market checks and claims remain in
 force. Restart the single worker after changing these settings.
+
+
+Hosted house-bot operation uses Supabase for its durable journal and an expiring
+single-worker lease (`HOUSE_BOT_STATE_STORAGE=supabase`, automatically selected on
+Render). This preserves pending Privy request IDs, budgets and claims across
+restarts. A process that loses its lease cannot persist authorization or send new
+transactions. Apply `packages/backend/sql/house-bots-runtime.sql` and seed the
+existing journal before enabling the hosted worker; missing storage fails closed.
+Only the Supabase service role can access this table or its lease functions.
+
+For the existing funded fleet, stop the local worker with no pending transaction,
+then run `pnpm --filter @tickr/backend bots:deploy-export`. This writes two ignored
+files under `packages/backend/data/`: `house-bots-hosted-handoff.sql` (migration
+plus the current journal) and PRIVATE `house-bots-render.env` (existing Privy
+credentials, funded-wallet registry and activity settings). Apply the SQL in the
+same Supabase project used by the backend, import the env file into the existing
+Render service, and deploy. The export starts with `HOUSE_BOTS_ENABLED=false`;
+verify the new `/health` fields and seeded journal, then enable it. The import leaves an already-existing hosted journal
+unchanged. Do not restart the local file-backed worker after handoff.
+
+The hosted profile allows 100 creation attempts and 2,000 stake/create attempts
+per UTC day, with a 125,000 TICK shared budget, a five-minute minimum creation
+interval, and an eight-action pass every two minutes plus execution time. Claims
+are separate. These are ceilings, not a daily guarantee. Creation does not wait
+for older markets to settle. A 24/7 process, healthy feeds/RPC, sufficient balances
+and eligible terms are still required. The backend reads shared price caches
+in process, without duplicate upstream polling. Fixtures and recent clashes are
+checked each pass; older clashes still receive bounded rotating backfill.
+
+Inspect `/health` -> `houseBots` for worker/lease status, last successful pass,
+eligible bot count, daily attempts and confirmed creations. Logs report candidate
+counts and partial balance failures without RPC credential URLs. Unknown balance
+results preserve previous balances and trigger an earlier retry; they never count
+as a confirmed zero gas balance. Closed clash windows cannot accept new stakes;
+the worker prioritizes recent clashes before their staking deadline.

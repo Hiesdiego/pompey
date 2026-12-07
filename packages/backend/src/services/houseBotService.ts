@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { decodeAbiParameters, decodeFunctionData, encodeFunctionData, encodeAbiParameters, parseAbiParameters, type Abi, type AbiFunction, type PublicClient } from "viem";
+import { decodeEventLog, decodeAbiParameters, decodeFunctionData, encodeFunctionData, encodeAbiParameters, parseAbiParameters, type Abi, type AbiFunction, type PublicClient } from "viem";
 import { config } from "../config.js";
 import { stockConfig, stockConfigured } from "../stockConfig.js";
 import { stockMarketConfig, stockMarketConfigured } from "../stockMarketConfig.js";
@@ -17,11 +17,13 @@ import {
 } from "../houseBotConfig.js";
 import { logger } from "../lib/logger.js";
 import { runLoop, type LoopHandle } from "../lib/loop.js";
-import { publicClient, tickrChain } from "../lib/rpc.js";
+import { tickrChain } from "../lib/rpc.js";
 import { scaledToPrice } from "../lib/priceMath.js";
 import type { ChainCache, MarketSummary } from "./chainCache.js";
 import type { PriceFeed } from "./priceFeed.js";
 import { HouseBotPrivy, type PrivySendResult } from "./houseBotPrivy.js";
+import { createHouseBotPublicClient } from "./houseBotRpc.js";
+import { HouseBotStore } from "./houseBotStore.js";
 import { HouseBotProfiles } from "./houseBotProfiles.js";
 import {
   hasStakeOpportunity,
@@ -37,7 +39,7 @@ import {
   type PlannedFill,
 } from "./houseBotPlanner.js";
 
-import { externalCreationCandidates, STOCK_CREATION_ABI, CLASH_CREATION_ABI, MAX_TARGET_TIME } from "./houseBotCreation.js";
+import { externalCreationCandidates, STOCK_CREATION_ABI, CLASH_CREATION_ABI, CLASH_CREATED_EVENT_ABI, MAX_TARGET_TIME } from "./houseBotCreation.js";
 import type { StockListEntry } from "./stockListService.js";
 import type { ArenaRegistryEntry } from "./arenaRegistryService.js";
 
@@ -649,7 +651,7 @@ export interface HouseBotDeps {
 }
 
 export class HouseBotService {
-  private readonly publicClient: PublicClient = publicClient;
+  private readonly publicClient: PublicClient;
   private readonly privy: HouseBotPrivy;
   private readonly profiles: HouseBotProfiles;
   private readonly chainCache: ChainCache | null;
@@ -657,6 +659,11 @@ export class HouseBotService {
   private readonly creationData?: HouseBotDeps["creationData"];
   private readonly bots: BotWallet[] = [];
   private readonly statePath: string;
+  private readonly store: HouseBotStore | null;
+  private lastPassAt = 0;
+  private storeInitialized = false;
+  private lastConfirmedReceipt: { hash: `0x${string}`; logs: { address: string; data: `0x${string}`; topics: `0x${string}`[] }[] } | null = null;
+  private lastPassError: string | null = null;
   private state: HouseState = {
     version: 2,
     bots: [],
@@ -684,7 +691,9 @@ export class HouseBotService {
   private readonly claimCheckedAt = new WeakMap<StakeRecord, number>();
 
   constructor(deps: HouseBotDeps) {
-    this.publicClient = deps.publicClient ?? publicClient;
+    if (houseBotConfig.stateStorage === "supabase" && !deps.db) throw new Error("Durable house bot storage requires Supabase");
+    this.store = houseBotConfig.stateStorage === "supabase" ? new HouseBotStore(deps.db!, houseBotConfig.fleetId) : null;
+    this.publicClient = deps.publicClient ?? createHouseBotPublicClient(config.baseSepoliaRpcUrl, config.fallbackRpcUrls);
     this.chainCache = deps.chainCache;
     this.priceFeed = deps.priceFeed;
     this.creationData = deps.creationData;
@@ -741,6 +750,16 @@ export class HouseBotService {
     });
   }
 
+  status() {
+    const day = houseDayKey(Date.now());
+    return { running: this.loop !== null, storage: houseBotConfig.stateStorage, leased: this.store?.leased ?? null,
+      activeBots: activeBotLimit(), eligibleBots: this.activeBots().filter(bot => this.botEligible(day, bot, 10n * TICK_WEI)).length,
+      lastPassAt: this.lastPassAt || null, lastPassError: this.lastPassError,
+      actionsToday: this.state.actionsByDay[day] ?? 0, creationAttemptsToday: this.state.creationsByDay[day] ?? 0,
+      confirmedCreationsToday: this.state.creations.filter(c => houseDayKey(c.at) === day).length,
+      lastCreatedAt: this.state.creations.at(-1)?.at ?? null, pendingTransaction: Boolean(this.state.pending) };
+  }
+
   /** The bot wallet addresses (operations registry). */
   get addresses(): `0x${string}`[] {
     return this.bots.map((b) => b.address);
@@ -758,7 +777,24 @@ export class HouseBotService {
       // and HouseBotProfiles.syncAll swallows its own errors.
       void this.profiles.syncAll(houseBotConfig.wallets);
     }
-    this.loop = runLoop("house-bots", houseBotConfig.tickSeconds * 1000, () => this.pass(), {
+    this.loop = runLoop("house-bots", houseBotConfig.tickSeconds * 1000, async () => {
+      try {
+        if (this.store && (!this.store.leased || !this.storeInitialized)) {
+          const loaded = await this.store.acquire() as HouseState;
+          if (!loaded || loaded.version !== 2 || !Array.isArray(loaded.stakes) || !Array.isArray(loaded.creations) || !Array.isArray(loaded.bots)) throw new Error("Invalid durable bot journal");
+          this.storeInitialized = true;
+          this.state = loaded;
+          this.syncRegistry();
+          this.lastBalanceRefreshAt = 0;
+        }
+        await this.pass();
+        this.lastPassAt = Date.now();
+        this.lastPassError = null;
+      } catch (error) {
+        this.lastPassError = error instanceof Error ? error.message.replace(/https?:\/\/[^\s]+/g, "[redacted]").slice(0, 200) : "Worker pass failed";
+        throw new Error(this.lastPassError);
+      }
+    }, {
       immediate: true,
     });
     logger.info("[HouseBots] started", {
@@ -767,10 +803,11 @@ export class HouseBotService {
     });
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     this.loop?.stop();
     this.loop = null;
-    this.saveState();
+    await this.saveState();
+    await this.store?.release();
     logger.info("[HouseBots] stopped");
   }
 
@@ -784,9 +821,10 @@ export class HouseBotService {
       } else throw new Error("Invalid house bot state; refusing to reset budgets or claim history");
   }
 
-  private saveState(): void {
+  private async saveState(): Promise<void> {
     if (!this.stateDirty) return;
     try {
+      if (this.store) await this.store.save(this.state);
       mkdirSync(dirname(this.statePath), { recursive: true });
       const tmp = `${this.statePath}.tmp`;
       writeFileSync(tmp, JSON.stringify(this.state));
@@ -822,7 +860,6 @@ export class HouseBotService {
     if (JSON.stringify(next) !== JSON.stringify(this.state.bots)) {
       this.state.bots = next;
       this.stateDirty = true;
-      this.saveState();
     }
   }
 
@@ -917,7 +954,7 @@ export class HouseBotService {
       }
       return value as T;
     } catch (err) {
-      logger.warn("[HouseBots] read failed, skipping target", { label, error: String(err) });
+      logger.warn("[HouseBots] read failed, skipping target", { label, error: err instanceof Error ? err.name : "RPC read failed" });
       return null;
     }
   }
@@ -935,14 +972,21 @@ export class HouseBotService {
     } finally { release(); }
   }
 
-  private scanIds(key: string, count: bigint): bigint[] {
+  private scanIds(key: string, count: bigint, recentFirst = false): bigint[] {
     if (count === 0n) return [];
     const cursors = (this.state.scanCursors ??= {});
     const size = BigInt(Math.min(houseBotConfig.scanPageSize, 100));
+    const recentSize = recentFirst && count > size ? (size * 3n) / 4n : 0n;
+    const rollingSize = size - recentSize;
     const start = BigInt(cursors[key] ?? (count > size ? count - size : 0n).toString()) % count;
     const ids: bigint[] = [];
-    for (let offset = 0n; offset < count && offset < size; offset++) ids.push((start + offset) % count);
-    cursors[key] = ((start + BigInt(ids.length)) % count).toString();
+    // Revisit the newest clashes every pass; keep bounded backfill for older ones.
+    for (let id = count - recentSize; id < count; id++) ids.push(id);
+    for (let offset = 0n; offset < count && BigInt(ids.length) < size; offset++) {
+      const id = (start + offset) % count;
+      if (!ids.includes(id)) ids.push(id);
+    }
+    cursors[key] = ((start + rollingSize) % count).toString();
     this.stateDirty = true;
     return ids;
   }
@@ -1010,8 +1054,8 @@ export class HouseBotService {
         this.terminalTargets.add(key);
         continue;
       }
-      if (firstOpenFixtureId === undefined) firstOpenFixtureId = id;
       if (!open) continue;
+      if (firstOpenFixtureId === undefined) firstOpenFixtureId = id;
       const totals = [pool.totalHome, pool.totalDraw, pool.totalAway];
       if (!hasStakeOpportunity(totals, houseBotConfig.allowRepeatStakes)) continue;
       candidates.push({
@@ -1077,7 +1121,7 @@ export class HouseBotService {
       markets = (await this.chainCache.getMarkets()).markets;
     } catch (err) {
       logger.warn("[HouseBots] chainCache read failed, falling back to direct market scan", {
-        error: String(err),
+        error: err instanceof Error ? err.name : "Request failed",
       });
       return this.scanMarkets({ surface: "crypto-market", factory, stock: false });
     }
@@ -1122,7 +1166,7 @@ export class HouseBotService {
     });
     if (count === null) return { candidates, routes };
 
-    const ids = this.scanIds("clash:" + factory.toLowerCase(), count).filter(id => !this.terminalTargets.has(targetKey("clash", "", id)));
+    const ids = this.scanIds("clash:" + factory.toLowerCase(), count, true).filter(id => !this.terminalTargets.has(targetKey("clash", "", id)));
     const metadata = await this.batchRead(ids.flatMap(id => [
       { address: factory, abi: CLASH_FACTORY_ABI, functionName: "clashSettlement", args: [id] },
       { address: factory, abi: CLASH_FACTORY_ABI, functionName: "clashInfo", args: [id] },
@@ -1241,12 +1285,26 @@ export class HouseBotService {
     return [];
   }
 
-  private async lookupCreation(rec: Pick<CreationRecord, "factory" | "surface" | "params" | "templateId">) {
+  private creationLookupRequest(rec: Pick<CreationRecord, "factory" | "surface" | "params" | "templateId">, activeOnly = false) {
     const terms = this.creationTerms(rec.surface, rec.params);
     const args = rec.surface === "stock-market" ? [terms[0], terms[2], terms[3], terms[4]]
       : rec.surface === "clash" ? [terms[0], terms[3], terms[5]] : [rec.templateId, rec.params];
-    return this.read<{ created: boolean; marketId: bigint }>("creation lookup", { address: rec.factory,
-      abi: this.creationAbi(rec.surface), functionName: rec.surface === "clash" ? "createdClash" : "createdMarket", args });
+    return { address: rec.factory, abi: this.creationAbi(rec.surface), functionName: rec.surface === "clash" ? activeOnly ? "activeClash" : "createdClash" : "createdMarket", args };
+  }
+
+  private clashIdFromReceipt(receipt: { logs?: readonly { address: string; data: `0x${string}`; topics: readonly `0x${string}`[] }[] }, factory: string, creator: string) {
+    for (const log of receipt.logs ?? []) {
+      if (log.address.toLowerCase() !== factory.toLowerCase()) continue;
+      try {
+        const decoded = decodeEventLog({ abi: CLASH_CREATED_EVENT_ABI, data: log.data, topics: log.topics as [`0x${string}`, ...`0x${string}`[]] });
+        if (decoded.args.creator.toLowerCase() === creator.toLowerCase()) return { created: true, marketId: decoded.args.clashId };
+      } catch { /* A different event in the same successful receipt. */ }
+    }
+    return null;
+  }
+
+  private async lookupCreation(rec: Pick<CreationRecord, "factory" | "surface" | "params" | "templateId">) {
+    return this.read<{ created: boolean; marketId: bigint }>("creation lookup", this.creationLookupRequest(rec));
   }
 
   private async cachedCreationData<T>(path: string, field: string): Promise<T[]> {
@@ -1267,7 +1325,7 @@ export class HouseBotService {
     const seasonId = config.seasonId;
     const nowSec = BigInt(Math.floor(Date.now() / 1000));
     const push = async (templateId: number, params: `0x${string}`, label: string) => {
-      if (!(await this.isCreatable(factory, templateId, params))) return;
+
       out.push({
         templateId,
         key: `create:${templateId}:${params}`,
@@ -1374,13 +1432,12 @@ export class HouseBotService {
     const stocks = cached ? cached.stocks : stockMarketConfigured() || arenaConfigured()
       ? await this.cachedCreationData<StockListEntry>("/api/stocks/list", "stocks") : [];
     const memes = cached ? cached.memes : arenaConfigured() ? await this.cachedCreationData<ArenaRegistryEntry>("/api/arena/registry", "memes") : [];
-    for (const candidate of externalCreationCandidates(stocks, memes,
+    out.push(...externalCreationCandidates(stocks, memes,
       stockMarketConfigured() ? stockMarketConfig.factoryAddress : undefined,
-      arenaConfigured() ? arenaConfig.factoryAddress : undefined)) {
-      const created = await this.lookupCreation({ ...candidate, factory: candidate.factory! });
-      if (created && !created.created) out.push(candidate); // failed reads are not evidence of eligibility
-    }
-    return out;
+      arenaConfigured() ? arenaConfig.factoryAddress : undefined));
+    const eligibility = await this.batchRead(out.map(c => this.creationLookupRequest({ ...c, factory: c.factory ?? factory }, true)));
+    logger.info("[HouseBots] creation eligibility", { stocks: stocks.length, memes: memes.length, proposed: out.length, eligible: eligibility.filter(value => value && !(value as { created: boolean }).created).length });
+    return out.filter((_, i) => eligibility[i] && !(eligibility[i] as { created: boolean }).created);
   }
 
   // -------------------------------------------------------------- balances
@@ -1398,14 +1455,17 @@ export class HouseBotService {
       { address: config.contracts.tickToken, abi: ERC20_ABI, functionName: "balanceOf", args: [bot.address] },
       { address: multicall, abi: ethAbi, functionName: "getEthBalance", args: [bot.address] },
     ]));
+    let unavailable = 0;
     this.bots.forEach((bot, index) => {
       const tick = values[index * 2], eth = values[index * 2 + 1];
-      bot.tickBalanceWei = typeof tick === "bigint" ? tick : 0n;
-      bot.ethBalanceWei = typeof eth === "bigint" ? eth : 0n;
+      if (typeof tick !== "bigint" || typeof eth !== "bigint") { unavailable++; return; }
+      bot.tickBalanceWei = tick;
+      bot.ethBalanceWei = eth;
       this.setDormant(bot, bot.ethBalanceWei < houseBotConfig.minGasWei);
     });
-    this.lastBalanceRefreshAt = now;
-    this.saveState();
+    this.lastBalanceRefreshAt = unavailable ? now - houseBotConfig.balanceRefreshSeconds * 1000 + 60000 : now;
+    if (unavailable) logger.warn("[HouseBots] incomplete balance refresh; preserving cached balances", { unavailable, retryAfterSeconds: 60 });
+    await this.saveState();
   }
 
   // -------------------------------------------------------------- execution
@@ -1431,7 +1491,7 @@ export class HouseBotService {
         const pending = { bot: bot.address, to: call.to, data: encodeFunctionData({ abi: call.abi as Abi, functionName: call.functionName, args: call.args as never }), requestId: randomUUID(), requestedAt: Date.now(), hash: undefined as `0x${string}` | undefined };
         this.state.pending = pending;
         this.stateDirty = true;
-        this.saveState();
+        await this.saveState();
         const result: PrivySendResult = await this.privy.sendContractCall({
           idempotencyKey: pending.requestId,
           walletId: bot.cfg.walletId,
@@ -1443,7 +1503,7 @@ export class HouseBotService {
         if (result.sponsored) throw new Error("Sponsored transactions are unsupported");
         pending.hash = result.hash;
         this.stateDirty = true;
-        this.saveState();
+        await this.saveState();
         const receipt = await this.publicClient.waitForTransactionReceipt({
           hash: result.hash,
           timeout: 90_000,
@@ -1451,7 +1511,7 @@ export class HouseBotService {
         if (receipt.status !== "success") {
           delete this.state.pending;
           this.stateDirty = true;
-          this.saveState();
+          await this.saveState();
           logger.warn("[HouseBots] transaction reverted on-chain", {
             bot: bot.address,
             to: call.to,
@@ -1460,6 +1520,7 @@ export class HouseBotService {
           });
           return null;
         }
+        this.lastConfirmedReceipt = { hash: result.hash, logs: receipt.logs };
         delete this.state.pending;
         this.stateDirty = true;
         return result.hash;
@@ -1785,7 +1846,8 @@ export class HouseBotService {
     for (const rec of openCreations) {
       if (checked >= CLAIM_CHECKS_PER_PASS || claims >= CLAIMS_PER_PASS) break;
       checked++;
-      const created = await this.lookupCreation(rec);
+      const created = rec.surface === "clash" && BigInt(rec.expectedMarketId) >= 0n
+        ? { created: true, marketId: BigInt(rec.expectedMarketId) } : await this.lookupCreation(rec);
       if (!created?.created) continue;
       rec.expectedMarketId = created.marketId.toString();
       const settlement = await this.read<SettlementView>(`creation check ${rec.key}`, {
@@ -1805,7 +1867,7 @@ export class HouseBotService {
       this.stateDirty = true;
       continue;
     }
-    this.saveState();
+    await this.saveState();
   }
 
   // -------------------------------------------------------------- the pass
@@ -1820,7 +1882,7 @@ export class HouseBotService {
       const result = await this.privy.sendEncodedCall({ walletId: bot.cfg.walletId, to: pending.to, data: pending.data, idempotencyKey: pending.requestId });
       pending.hash = result.hash;
       this.stateDirty = true;
-      this.saveState();
+      await this.saveState();
     }
     const receipt = await this.publicClient.getTransactionReceipt({ hash: pending.hash });
     if (receipt.status === "success") {
@@ -1845,14 +1907,15 @@ export class HouseBotService {
         const params = surface === "clash" ? encodeAbiParameters(parseAbiParameters("address,string,uint8,address,string,uint64,bool"), values.slice(0, 7) as any)
           : surface === "stock-market" ? encodeAbiParameters(parseAbiParameters("address,string,uint8,uint256,uint64"), values.slice(0, 5) as any) : values[1] as `0x${string}`;
         const creationSurface = surface as "crypto-market" | "stock-market" | "clash";
-        const created = await this.lookupCreation({ factory: pending.to, surface: creationSurface, templateId, params });
+        const created = surface === "clash" ? this.clashIdFromReceipt(receipt, pending.to, pending.bot)
+          : await this.lookupCreation({ factory: pending.to, surface: creationSurface, templateId, params });
         if (!created?.created) return false;
         if (!this.state.creations.some((record) => record.txHash === pending.hash)) this.state.creations.push({ surface: creationSurface, key: `create:${surface}:${templateId}:${params}`, factory: pending.to, templateId, params, expectedMarketId: created.marketId.toString(), bot: pending.bot, seedWei: CREATION_SEED_WEI.toString(), at: Date.now(), txHash: pending.hash, status: "open" });
       }
     }
     delete this.state.pending;
     this.stateDirty = true;
-    this.saveState();
+    await this.saveState();
     return true;
   }
 
@@ -1883,22 +1946,26 @@ export class HouseBotService {
     let firstOpenFixtureId = this.state.firstOpenCryptoFixture?.season === String(config.seasonId)
       ? BigInt(this.state.firstOpenCryptoFixture.id) : undefined;
 
+    const scanSafely = async (label: string, scan: () => Promise<ScanGroup>): Promise<ScanGroup> => {
+      try { return await scan(); }
+      catch (error) { logger.warn("[HouseBots] scan unavailable", { surface: label, error: error instanceof Error ? error.name : "RPC unavailable" }); return { candidates: [], routes: new Map() }; }
+    };
     const family = (this.state.scanTurn ?? 0) % 3;
     this.state.scanTurn = family + 1;
     this.stateDirty = true;
     const scanAllowed = actionsLeft > 0 && spentTodayWei + minStakeWei <= BigInt(houseBotConfig.dailyBudgetTick) * TICK_WEI;
-    if (scanAllowed && family === 0 && houseBotConfig.surfaces.clashes && arenaConfigured()) {
-      groups.push(await this.scanClashes());
+    if (scanAllowed && houseBotConfig.surfaces.clashes && arenaConfigured()) {
+      groups.push(await scanSafely("clash", () => this.scanClashes()));
       contracts.add(arenaConfig.factoryAddress);
     }
-    if (scanAllowed && family === 1 && houseBotConfig.surfaces.fixtures) {
-      const cryptoFixtures = await this.scanFixtures({
+    if (scanAllowed && houseBotConfig.surfaces.fixtures) {
+      const cryptoFixtures = await scanSafely("crypto-fixture", () => this.scanFixtures({
         surface: "crypto-fixture",
         registry: config.contracts.matchRegistrySeason1,
         pool: config.contracts.predictionPool,
         seasonId: config.seasonId,
         stock: false,
-      });
+      }));
       groups.push(cryptoFixtures);
       firstOpenFixtureId = cryptoFixtures.firstOpenFixtureId;
       if (firstOpenFixtureId !== undefined) {
@@ -1907,20 +1974,20 @@ export class HouseBotService {
       contracts.add(config.contracts.predictionPool);
       if (stockConfigured()) {
         groups.push(
-          await this.scanFixtures({
+          await scanSafely("stock-fixture", () => this.scanFixtures({
             surface: "stock-fixture",
             registry: stockConfig.contracts.matchRegistry,
             pool: stockConfig.contracts.predictionPool,
             seasonId: stockConfig.seasonId,
             stock: true,
-          })
+          }))
         );
         contracts.add(stockConfig.contracts.predictionPool);
       }
     }
     if (scanAllowed && family === 2 && houseBotConfig.surfaces.markets) {
       const mainFactory = config.contracts.marketFactory;
-      groups.push(await this.scanMarketsViaCache(mainFactory));
+      groups.push(await scanSafely("crypto-market", () => this.scanMarketsViaCache(mainFactory)));
       contracts.add(mainFactory);
       const extraFactories = [config.contracts.previousMarketFactory, config.contracts.newMarketFactory]
         .filter(
@@ -1928,16 +1995,16 @@ export class HouseBotService {
             f !== "" && f !== mainFactory && arr.indexOf(f) === i
         );
       for (const factory of extraFactories) {
-        groups.push(await this.scanMarkets({ surface: "crypto-market", factory, stock: false }));
+        groups.push(await scanSafely("crypto-market", () => this.scanMarkets({ surface: "crypto-market", factory, stock: false })));
         contracts.add(factory);
       }
       if (stockMarketConfigured()) {
         groups.push(
-          await this.scanMarkets({
+          await scanSafely("stock-market", () => this.scanMarkets({
             surface: "stock-market",
             factory: stockMarketConfig.factoryAddress,
             stock: true,
-          })
+          }))
         );
         contracts.add(stockMarketConfig.factoryAddress);
       }
@@ -1947,6 +2014,7 @@ export class HouseBotService {
     }
 
     await this.refreshBalancesAndAllowances([...contracts]);
+    logger.info("[HouseBots] pass opportunities", { groups: groups.map(g => ({ surface: g.candidates[0]?.surface ?? "empty", candidates: g.candidates.length })), eligibleBots: this.activeBots().filter(b => this.botEligible(day, b, minStakeWei)).length, actionsLeft, creationDue });
 
     // Pacing: the first send of the pass goes immediately; every
     // later send waits the configured gap plus jitter, so a pass
@@ -1968,10 +2036,10 @@ export class HouseBotService {
     // Persist a separate turn per scan family so crypto factories/fixtures
     // cannot consume every pass before stock opportunities are considered.
     const turns = (this.state.fillGroupTurns ??= {});
-    const turn = groups.length ? (turns[String(family)] ?? 0) % groups.length : 0;
+    const turn = groups.length ? (turns.all ?? 0) % groups.length : 0;
     const orderedGroups = [...groups.slice(turn), ...groups.slice(0, turn)];
-    if (groups.length) { turns[String(family)] = (turn + 1) % groups.length; this.stateDirty = true; }
-    for (const group of orderedGroups) {
+    if (groups.length) { turns.all = (turn + 1) % groups.length; this.stateDirty = true; }
+    for (const [groupIndex, group] of orderedGroups.entries()) {
       if (actionsLeft <= 0) break;
       const budgetLeft = BigInt(houseBotConfig.dailyBudgetTick) * TICK_WEI - spentTodayWei - (creationReserve ? CREATION_SEED_WEI : 0n);
       if (budgetLeft < minStakeWei) break;
@@ -1984,7 +2052,7 @@ export class HouseBotService {
         }),
         { fillsTodayByKey: fillsToday, lastAttemptAtByKey: lastAttempts, nowMs: Date.now(), targetCooldownMs: houseBotConfig.targetCooldownSeconds * 1000 },
         {
-          maxActions: Math.max(0, actionsLeft - creationReserve),
+          maxActions: Math.max(0, Math.ceil((actionsLeft - creationReserve) / (orderedGroups.length - groupIndex))),
           maxFillsPerTargetPerDay: houseBotConfig.maxFillsPerTargetPerDay,
           allowRepeatStakes: houseBotConfig.allowRepeatStakes,
           favouriteWeightPercent: houseBotConfig.favouriteWeightPercent,
@@ -2017,10 +2085,10 @@ export class HouseBotService {
         this.recordStakeAttempt(day, fill, bot, Date.now());
         lastAttempts.set(fill.key, this.state.lastStakeAttemptByKey![fill.key]);
         this.stateDirty = true;
-        this.saveState();
+        await this.saveState();
 
         if (!(await this.ensureAllowance(bot, route.contract, fill.amountWei))) {
-          this.saveState();
+          await this.saveState();
           continue;
         }
         await pace();
@@ -2050,7 +2118,7 @@ export class HouseBotService {
             txHash: hash,
           });
         }
-        this.saveState();
+        await this.saveState();
       }
     }
 
@@ -2085,6 +2153,8 @@ export class HouseBotService {
           logger.warn("[HouseBots] no eligible bot for creation, skipping", {
             key: creation.key,
             label: creation.label,
+            activeBots: this.activeBots().length,
+            dormantBots: this.activeBots().filter(b => b.dormant).length,
           });
           continue;
         }
@@ -2097,12 +2167,12 @@ export class HouseBotService {
         this.state.creationAttempts[`${day}:${creation.key}`] = 1;
         this.recordAction(day, bot);
         this.stateDirty = true;
-        this.saveState();
+        await this.saveState();
 
         const factory = creation.factory ?? this.creationFactory();
         this.state.lastCreationGroup = creation.group ?? `crypto:${creation.templateId}`;
         this.stateDirty = true;
-        this.saveState();
+        await this.saveState();
         if (!(await this.ensureAllowance(bot, factory, creation.seedWei))) continue;
         await pace();
         const hash = await this.sendAndConfirm(bot, {
@@ -2113,7 +2183,8 @@ export class HouseBotService {
         });
         if (hash) {
           bot.tickBalanceWei -= creation.seedWei;
-          const created = await this.lookupCreation({ ...creation, factory });
+          const created = creation.surface === "clash" && this.lastConfirmedReceipt?.hash === hash
+            ? this.clashIdFromReceipt(this.lastConfirmedReceipt, factory, bot.address) : await this.lookupCreation({ ...creation, factory });
           const expectedId = created?.created ? created.marketId : -1n;
           this.state.creations.push({
             surface: creation.surface,
@@ -2139,11 +2210,11 @@ export class HouseBotService {
             txHash: hash,
           });
         }
-        this.saveState();
+        await this.saveState();
       }
     }
 
     await this.claimSweep(Date.now());
-    this.saveState();
+    await this.saveState();
   }
 }

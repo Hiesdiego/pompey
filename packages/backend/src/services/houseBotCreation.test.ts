@@ -55,3 +55,10 @@ test("persistent rotation visits every group and planning retains routing and se
   assert.deepEqual(visited, groups);
   assert.equal(planCreations(rows, { creationsToday: 0, attemptedKeysToday: new Set() }, { maxCreations: 4, maxCreationsPerDay: 16, dailyBudgetWei: 249n * 10n ** 18n }, Math.random).length, 0);
 });
+
+
+test("unpaired memes at the front of the cache cannot hide later eligible clashes", () => {
+  const unpaired = [6, 7, 8].map(n => ({ ...meme(n), pairedStock: null }));
+  const rows = candidates([stock], [...unpaired, meme(2), meme(3)]);
+  assert.ok(rows.some(row => row.surface === "clash"));
+});
