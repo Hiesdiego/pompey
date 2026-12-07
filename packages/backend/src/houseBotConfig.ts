@@ -194,6 +194,9 @@ export const houseBotConfig = {
   scanPageSize: optionalInt("HOUSE_BOT_SCAN_PAGE_SIZE", 40),
   balanceRefreshSeconds: optionalInt("HOUSE_BOT_BALANCE_REFRESH_SECONDS", 1800),
   rpcGapMs: optionalInt("HOUSE_BOT_RPC_GAP_MS", 1000),
+  requireSession: optionalBool("HOUSE_BOT_REQUIRE_SESSION", true),
+  sessionOrigin: (() => { const value = optional("HOUSE_BOT_SESSION_ORIGIN", ""); return value ? new URL(value).origin : ""; })(),
+  sessionRequestGapMs: optionalInt("HOUSE_BOT_SESSION_REQUEST_GAP_MS", 5000),
 
   /** Stake size band, whole TICK. Every fill is a uniform random whole
    *  number in [minStakeTick, maxStakeTick]. Both are clamped to the

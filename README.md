@@ -379,3 +379,23 @@ counts and partial balance failures without RPC credential URLs. Unknown balance
 results preserve previous balances and trigger an earlier retry; they never count
 as a confirmed zero gas balance. Closed clash windows cannot accept new stakes;
 the worker prioritizes recent clashes before their staking deadline.
+
+House bots now require a verified Privy user session before submitting approvals,
+stakes, creations, claims or an unsigned pending request (`HOUSE_BOT_REQUIRE_SESSION=true`,
+the default). Set `HOUSE_BOT_SESSION_ORIGIN` to an already allowlisted HTTPS origin.
+Existing registered bot ownership is checked; login never signs up accounts or
+bypasses CAPTCHA. Login failure defers the task, while existing budgets and pacing
+remain in force. Requests use `HOUSE_BOT_SESSION_REQUEST_GAP_MS=5000`; HTTP 429
+persists a shared cooldown. Valid sessions are reused. Tokens are encrypted with
+a key derived from the existing authorization secret and stored in the private
+journal, so restarts do not require signing everyone in again. Key rotation makes
+old encrypted sessions unusable and causes a verified login when next needed.
+
+Read `/health` -> `houseBots.activity` for distinct automated workers with a
+confirmed stake, creation or claim: `today`, `weekToDate` (Monday UTC),
+`monthToDate`, `last7Days` and `last30Days`. Each period includes task totals.
+Approvals, failed attempts and sessions without completed work are excluded.
+`houseBots.sessions` reports recorded unexpired sessions and authentication cooldowns.
+The existing stake/creation ledger backfills available history; `completeSince`
+marks when claim activity also becomes complete. These are worker metrics kept
+separate from human-user metrics; a login is not counted as completed work.

@@ -27,12 +27,34 @@ function harness(): any {
   service.allowanceCache = new Map();
   service.saveState = () => {};
   service.activeBots = () => service.bots;
+  service.sessionGate = { ensure: async () => true };
   return service;
 }
 
 function record(index: number) {
   return { key: `crypto-market:${factory}:${index}`, targetId: String(index), surface: "crypto-market", contract: factory, seasonId: null, bot: address, outcome: 0, amountWei: "10000000000000000000", at: Date.now() - 3_600_000, status: "open" };
 }
+
+test("missing user sessions block stakes, creations, claims and approvals before any send", async () => {
+  for (const method of ["stake", "createMarket", "createClash", "claim", "claimVoid", "approve"]) {
+    const service = harness();
+    service.sessionGate = { ensure: async () => false };
+    service.publicClient = { getBalance: async () => assert.fail("must authenticate before RPC execution") };
+    service.privy = { sendContractCall: async () => assert.fail("must not send without a session") };
+    assert.equal(await service.sendAndConfirm(service.bots[0], { to: factory, abi: [], functionName: method, args: [] }), null);
+    assert.equal(service.state.pending, undefined);
+    assert.equal(service.state.activity, undefined);
+  }
+});
+
+test("unsigned request recovery also requires a session and retains its idempotency key", async () => {
+  const service = harness();
+  service.state.pending = { bot: address, to: factory, data: "0x", requestId: "retained", requestedAt: Date.now() };
+  service.sessionGate = { ensure: async () => false };
+  service.privy = { sendEncodedCall: async () => assert.fail("must not resend without a session") };
+  assert.equal(await service.reconcilePending(), false);
+  assert.equal(service.state.pending.requestId, "retained");
+});
 
 test("named market tuples are decoded from viem arrays", async () => {
   const service = harness();
@@ -91,6 +113,7 @@ test("receipt timeout preserves the request and recovery restores the stake ledg
   assert.equal(service.state.pending, undefined);
   await service.reconcilePending();
   assert.equal(service.state.stakes.length, 1);
+  assert.equal(Object.values(service.state.activity.days)[0] && service.state.activity.receipts[hash] > 0, true);
 });
 
 test("voided creator seed is recognized as returned without sending claim", async () => {

@@ -169,6 +169,12 @@ services:
         sync: false
       - key: HOUSE_BOT_STATE_STORAGE
         value: supabase
+      - key: HOUSE_BOT_REQUIRE_SESSION
+        value: "true"
+      - key: HOUSE_BOT_SESSION_ORIGIN
+        sync: false
+      - key: HOUSE_BOT_SESSION_REQUEST_GAP_MS
+        value: "5000"
       - key: HOUSE_BOT_FLEET_ID
         value: base-sepolia-house-bots
       - key: HOUSE_BOT_ACTIVE_COUNT

@@ -24,6 +24,8 @@ import type { PriceFeed } from "./priceFeed.js";
 import { HouseBotPrivy, type PrivySendResult } from "./houseBotPrivy.js";
 import { createHouseBotPublicClient } from "./houseBotRpc.js";
 import { HouseBotStore } from "./houseBotStore.js";
+import { HouseBotSessions, createBotSessionDriver, type BotSessionState } from "./houseBotSessions.js";
+import { botActivitySummary, recordBotTask, pruneBotActivity, type BotActivityState } from "./houseBotActivity.js";
 import { HouseBotProfiles } from "./houseBotProfiles.js";
 import {
   hasStakeOpportunity,
@@ -577,6 +579,8 @@ interface BotRegistryEntry {
 }
 
 interface HouseState {
+  auth?: BotSessionState;
+  activity?: BotActivityState;
   scanCursors?: Record<string, string>;
   scanTurn?: number;
   lastCreationCheckAt?: number;
@@ -651,6 +655,7 @@ export interface HouseBotDeps {
 }
 
 export class HouseBotService {
+  private readonly sessionGate: HouseBotSessions;
   private readonly publicClient: PublicClient;
   private readonly privy: HouseBotPrivy;
   private readonly profiles: HouseBotProfiles;
@@ -693,6 +698,9 @@ export class HouseBotService {
   constructor(deps: HouseBotDeps) {
     if (houseBotConfig.stateStorage === "supabase" && !deps.db) throw new Error("Durable house bot storage requires Supabase");
     this.store = houseBotConfig.stateStorage === "supabase" ? new HouseBotStore(deps.db!, houseBotConfig.fleetId) : null;
+    this.sessionGate = new HouseBotSessions(houseBotConfig.privy.appId, houseBotConfig.sessionOrigin,
+      createBotSessionDriver({ ...houseBotConfig.privy, origin: houseBotConfig.sessionOrigin, requestGapMs: houseBotConfig.sessionRequestGapMs }),
+      Date.now, houseBotConfig.privy.authorizationPrivateKey);
     this.publicClient = deps.publicClient ?? createHouseBotPublicClient(config.baseSepoliaRpcUrl, config.fallbackRpcUrls);
     this.chainCache = deps.chainCache;
     this.priceFeed = deps.priceFeed;
@@ -757,6 +765,16 @@ export class HouseBotService {
       lastPassAt: this.lastPassAt || null, lastPassError: this.lastPassError,
       actionsToday: this.state.actionsByDay[day] ?? 0, creationAttemptsToday: this.state.creationsByDay[day] ?? 0,
       confirmedCreationsToday: this.state.creations.filter(c => houseDayKey(c.at) === day).length,
+      activity: botActivitySummary(this.state.activity),
+      sessions: { required: houseBotConfig.requireSession,
+        originConfigured: Boolean(houseBotConfig.sessionOrigin),
+        registeredBots: this.activeBots().filter(b => Boolean(b.cfg.privyUserId)).length,
+        recordedUnexpired: this.activeBots().filter(b => {
+          const session = this.state.auth?.sessions[b.cfg.walletId];
+          return Boolean(session && session.userId === b.cfg.privyUserId && session.origin === houseBotConfig.sessionOrigin && session.expiration * 1000 > Date.now() + 60_000);
+        }).length,
+        cooldownUntil: this.state.auth?.cooldownUntil ?? null,
+        retryingBots: Object.values(this.state.auth?.retryAfter ?? {}).filter(at => at > Date.now()).length },
       lastCreatedAt: this.state.creations.at(-1)?.at ?? null, pendingTransaction: Boolean(this.state.pending) };
   }
 
@@ -806,8 +824,8 @@ export class HouseBotService {
   async stop(): Promise<void> {
     this.loop?.stop();
     this.loop = null;
-    await this.saveState();
-    await this.store?.release();
+    try { await this.saveState(); }
+    finally { await this.store?.release(); }
     logger.info("[HouseBots] stopped");
   }
 
@@ -1470,6 +1488,32 @@ export class HouseBotService {
 
   // -------------------------------------------------------------- execution
 
+  private async ensureSession(bot: BotWallet): Promise<boolean> {
+    if (!houseBotConfig.requireSession) return true;
+    const auth = (this.state.auth ??= { sessions: {}, retryAfter: {} });
+    const allowed = await this.sessionGate.ensure(bot.cfg, auth, async () => {
+      this.stateDirty = true;
+      await this.saveState();
+    });
+    if (!allowed) logger.warn("[HouseBots] task deferred: no verified user session", { bot: bot.address });
+    return allowed;
+  }
+
+  private confirmedTask(bot: string, method: string, hash: string, at = Date.now()): void {
+    const activity = (this.state.activity ??= { completeSince: at, days: {}, receipts: {} });
+    if (recordBotTask(activity, bot, method, hash, at)) this.stateDirty = true;
+  }
+
+  private initializeActivity(now: number): void {
+    if (this.state.activity) return;
+    this.state.activity = { completeSince: now, days: {}, receipts: {} };
+    // Existing receipts backfill stake/create history; historical claim times
+    // are unknown. completeSince marks when all three task types are covered.
+    for (const stake of this.state.stakes) if (stake.txHash) this.confirmedTask(stake.bot, "stake", stake.txHash, stake.at);
+    for (const creation of this.state.creations) this.confirmedTask(creation.bot, "createMarket", creation.txHash, creation.at);
+    this.stateDirty = true;
+  }
+
   /** Send one call from a bot through Privy and, unless the call was
    *  gas-sponsored (user operation hash, no receipt to poll), wait for
    *  the receipt and require success. Returns the hash or null. */
@@ -1485,9 +1529,11 @@ export class HouseBotService {
     return bot.queue.enqueue(async () => {
       try {
         if (this.state.pending) throw new Error("An earlier bot transaction needs reconciliation");
+        if (!await this.ensureSession(bot)) return null;
         const gasBalance = await this.pacedRequest(() => this.publicClient.getBalance({ address: bot.address }));
         if (gasBalance < houseBotConfig.minGasWei) { this.setDormant(bot, true); return null; }
         await this.pacedRequest(() => this.publicClient.simulateContract({ address: call.to, abi: call.abi as Abi, functionName: call.functionName, args: call.args, account: bot.address } as never));
+        if (!await this.ensureSession(bot)) return null;
         const pending = { bot: bot.address, to: call.to, data: encodeFunctionData({ abi: call.abi as Abi, functionName: call.functionName, args: call.args as never }), requestId: randomUUID(), requestedAt: Date.now(), hash: undefined as `0x${string}` | undefined };
         this.state.pending = pending;
         this.stateDirty = true;
@@ -1521,6 +1567,7 @@ export class HouseBotService {
           return null;
         }
         this.lastConfirmedReceipt = { hash: result.hash, logs: receipt.logs };
+        this.confirmedTask(bot.address, call.functionName, result.hash);
         delete this.state.pending;
         this.stateDirty = true;
         return result.hash;
@@ -1879,6 +1926,7 @@ export class HouseBotService {
     if (!bot) throw new Error("Pending bot wallet missing from registry");
     if (!pending.hash) {
       if (!pending.requestedAt || Date.now() - pending.requestedAt > 23 * 3_600_000) throw new Error("Pending Privy request needs manual reconciliation before its 24-hour idempotency protection expires");
+      if (!await this.ensureSession(bot)) return false;
       const result = await this.privy.sendEncodedCall({ walletId: bot.cfg.walletId, to: pending.to, data: pending.data, idempotencyKey: pending.requestId });
       pending.hash = result.hash;
       this.stateDirty = true;
@@ -1894,6 +1942,7 @@ export class HouseBotService {
         : address === stockMarketConfig.factoryAddress.toLowerCase() ? "stock-market" : "crypto-market";
       const abi = address === config.contracts.tickToken.toLowerCase() ? ERC20_ABI : fixture ? FIXTURE_POOL_WRITE_ABI : this.creationAbi(surface);
       const decoded = decodeFunctionData({ abi: abi as Abi, data: pending.data });
+      this.confirmedTask(pending.bot, decoded.functionName, pending.hash);
       if (decoded.functionName === "stake") {
         const values = decoded.args as readonly bigint[];
         const seasonId = fixture ? values[0].toString() : null;
@@ -1920,6 +1969,8 @@ export class HouseBotService {
   }
 
   private async pass(): Promise<void> {
+    this.initializeActivity(Date.now());
+    if (this.state.activity) pruneBotActivity(this.state.activity, Date.now());
     if (!(await this.reconcilePending())) return;
     const nowMs = Date.now();
     await sleep(Math.floor(Math.random() * 10_000)); // pass-level timing jitter
@@ -2076,6 +2127,7 @@ export class HouseBotService {
         // Attempts count against the caps and the budget from here,
         // landed or not: a target whose stake keeps reverting must
         // not loop.
+        if (!await this.ensureSession(bot)) continue;
         actionsLeft--;
         fillsToday.set(fill.key, (fillsToday.get(fill.key) ?? 0) + 1);
         spentTodayWei += fill.amountWei;
@@ -2158,6 +2210,7 @@ export class HouseBotService {
           });
           continue;
         }
+        if (!await this.ensureSession(bot)) continue;
         actionsLeft--;
         spentTodayWei += creation.seedWei;
         this.state.spentByDay[day] = spentTodayWei.toString();
