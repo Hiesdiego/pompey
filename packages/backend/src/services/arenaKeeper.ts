@@ -86,6 +86,7 @@ import {
   arenaSignerPrivateKey,
 } from "../arenaConfig.js";
 import { logger } from "../lib/logger.js";
+import { AsyncCache } from "../lib/asyncCache.js";
 import { runLoop, type LoopHandle } from "../lib/loop.js";
 import { priceToScaled, scaledToPrice } from "../lib/priceMath.js";
 import { createStockFallbackTransport } from "./stockSnapshotSubmitter.js";
@@ -99,16 +100,7 @@ import type { ArenaRegistryService } from "./arenaRegistryService.js";
 import type { StockListService } from "./stockListService.js";
 import type { ArenaCupService } from "./arenaCupService.js";
 
-/** Serializes async work so only one tx is in flight per signer. */
-class TxQueue {
-  private tail: Promise<unknown> = Promise.resolve();
-
-  enqueue<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.tail.then(fn, fn);
-    this.tail = run.catch(() => undefined);
-    return run;
-  }
-}
+import { arenaTransactions } from "./arenaTransactions.js";
 
 /** Max clashes the bounded on-chain scan inspects per pass. Copied
  *  from stockMarketKeeper.ts (FALLBACK_SCAN_LIMIT). */
@@ -141,6 +133,7 @@ export interface ArenaKeeperDeps {
 }
 
 export class ArenaKeeper {
+  private readonly snapshots = new AsyncCache<string, ArenaSnapshotRow | null>(60_000);
   private readonly registry: ArenaRegistryService;
   private readonly reader: ArenaClashReader;
   private readonly stockList: StockListService | null;
@@ -152,7 +145,7 @@ export class ArenaKeeper {
   private readonly walletClient: WalletClient;
   private readonly account: PrivateKeyAccount;
   private readonly chain: Chain;
-  private static readonly queue = new TxQueue();
+
   private loop: LoopHandle | null = null;
   private scanCursor: bigint | null = null;
   private debutListener: ((entry: import("./arenaRegistryService.js").ArenaRegistryEntry) => void) | null = null;
@@ -241,6 +234,10 @@ export class ArenaKeeper {
   // ---------------------------------------------------------- snapshots
 
   private async loadSnapshot(clashId: number, phase: "start" | "end"): Promise<ArenaSnapshotRow | null> {
+    return this.snapshots.get(`${clashId}:${phase}`, () => this.readSnapshot(clashId, phase));
+  }
+
+  private async readSnapshot(clashId: number, phase: "start" | "end"): Promise<ArenaSnapshotRow | null> {
     if (!this.db) return null;
     const { data, error } = await this.db
       .from("arena_clash_snapshots")
@@ -306,6 +303,7 @@ export class ArenaKeeper {
       );
       if (error) throw error;
     }
+    this.snapshots.delete(`${clash.id}:${phase}`);
     logger.info("[ArenaKeeper] snapshot captured", {
       clashId: clash.id,
       phase,
@@ -378,8 +376,13 @@ export class ArenaKeeper {
       // Window over: end snapshot, then resolution.
       attempted++;
       try {
-        await this.captureSnapshot(clash, "start");
-        const end = await this.captureSnapshot(clash, "end");
+        const scheduledCup = clash.cupTie && this.cupService
+          && await this.cupService.getRulesForClash(clash.id) === 2;
+        // New cups must not fabricate a start snapshot after play has ended.
+        if (!scheduledCup) await this.captureSnapshot(clash, "start");
+        const savedEnd = await this.loadSnapshot(clash.id, "end");
+        const end = savedEnd ?? (scheduledCup && nowSec - clash.windowEnd > 3600
+          ? null : await this.captureSnapshot(clash, "end"));
         const start = await this.loadSnapshot(clash.id, "start");
         await this.resolveClash(clash, start, end);
       } catch (err) {
@@ -413,6 +416,23 @@ export class ArenaKeeper {
 
   // ---------------------------------------------------------- resolution
 
+  private async confirmedWrite(send: () => Promise<`0x${string}`>): Promise<`0x${string}`> {
+    return arenaTransactions.enqueue(async () => {
+      const hash = await send();
+      const receipt = await this.publicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== "success") throw new Error(`Arena transaction reverted: ${hash}`);
+      return hash;
+    });
+  }
+
+  private async reportCupSettlement(clash: ArenaClashSummary): Promise<void> {
+    if (!clash.cupTie || !this.cupService) return;
+    const settled = await this.publicClient.readContract({ address: this.factory,
+      abi: MEME_CLASH_FACTORY_ABI, functionName: "clashSettlement", args: [BigInt(clash.id)] });
+    if (Number(settled[2]) === 2) await this.cupService.onClashVoided(clash.id);
+    else if (Number(settled[2]) === 1) await this.cupService.onClashResolved(clash.id, settled[3] === 1n ? 0 : 1);
+  }
+
   private async resolveClash(
     clash: ArenaClashSummary,
     start: ArenaSnapshotRow | null,
@@ -424,7 +444,7 @@ export class ArenaKeeper {
     // Missing or zero price on any side: void, never fabricate.
     const prices = [start?.memePrice, start?.oppPrice, end?.memePrice, end?.oppPrice];
     if (!start || !end || prices.some((p) => p === undefined || p === null || Number(p) <= 0)) {
-      const hash = await ArenaKeeper.queue.enqueue(() =>
+      const hash = await this.confirmedWrite(() =>
         this.walletClient.writeContract({
           address: factory,
           abi: MEME_CLASH_FACTORY_ABI,
@@ -456,7 +476,7 @@ export class ArenaKeeper {
     // the cup tiebreak and call resolveCupTie instead.
     if (clash.cupTie && memeMove === oppMove) {
       const memeWins = await this.cupTiebreakWinner(clash, end);
-      const hash = await ArenaKeeper.queue.enqueue(() =>
+      const hash = await this.confirmedWrite(() =>
         this.walletClient.writeContract({
           address: factory,
           abi: MEME_CLASH_FACTORY_ABI,
@@ -474,11 +494,11 @@ export class ArenaKeeper {
         memeWins,
         txHash: hash,
       });
-      if (this.cupService) await this.cupService.onClashResolved(clash.id, memeWins ? 0 : 1);
+      await this.reportCupSettlement(clash);
       return;
     }
 
-    const hash = await ArenaKeeper.queue.enqueue(() =>
+    const hash = await this.confirmedWrite(() =>
       this.walletClient.writeContract({
         address: factory,
         abi: MEME_CLASH_FACTORY_ABI,
@@ -500,14 +520,7 @@ export class ArenaKeeper {
 
     // Report the outcome: the factory may have voided via the breaker
     // instead of resolving, so re-read the settled state.
-    if (clash.cupTie && this.cupService) {
-      const settled = await this.reader.getClash(clash.id).catch(() => null);
-      if (settled && settled.state === 2) {
-        await this.cupService.onClashVoided(clash.id);
-      } else if (settled && settled.state === 1 && settled.winner !== null) {
-        await this.cupService.onClashResolved(clash.id, settled.winner);
-      }
-    }
+    await this.reportCupSettlement(clash);
   }
 
   /**
@@ -581,7 +594,7 @@ export class ArenaKeeper {
         })) as bigint
       )
     );
-    const hash = await ArenaKeeper.queue.enqueue(() =>
+    const hash = await this.confirmedWrite(() =>
       this.walletClient.writeContract({
         address: this.factory,
         abi: MEME_CLASH_FACTORY_ABI,

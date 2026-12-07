@@ -53,3 +53,56 @@ test("a failed ledger write leaves the watermark untouched so retry can replay t
   await new PerformanceIndexer(database(writes,true),client,84532,[{address,league:"stocks",kind:"fixture",fromBlock:10n}]).tick();
   assert.equal(writes.filter((w) => w.table === "performance_watermarks").length,0);
 });
+
+test("quiet live scans reuse cursors, checkpoint every five minutes, and resume after restart", async () => {
+  let reads = 0, writes = 0, now = 1_000_000, latest = 105n;
+  let durable: Record<string, unknown> | null = null;
+  let failCheckpoint = false;
+  const db = { from: () => ({
+    select() { return this; }, eq() { return this; },
+    maybeSingle: async () => { reads++; return { data: durable, error: null }; },
+    upsert: async (row: Record<string, unknown>) => {
+      if (failCheckpoint) return { error: new Error("checkpoint unavailable") };
+      writes++; durable = row; return { error: null };
+    },
+  }) } as unknown as SupabaseClient;
+  const ranges: Array<[bigint, bigint]> = [];
+  const client = {
+    getBlockNumber: async () => latest, getBytecode: async () => "0x1234",
+    getBlock: async () => ({ timestamp: 1796083200n }),
+    getLogs: async (r: { fromBlock: bigint; toBlock: bigint }) => { ranges.push([r.fromBlock, r.toBlock]); return []; },
+  } as unknown as PublicClient;
+  const sources = [{ address, league: "stocks" as const, kind: "fixture" as const, fromBlock: 0n }];
+  const indexer = new PerformanceIndexer(db, client, 84532, sources, () => now);
+  await indexer.tick(); assert.equal(reads, 1); assert.equal(writes, 1);
+  for (let i = 0; i < 19; i++) { now += 15_000; latest += 7n; await indexer.tick(); }
+  assert.equal(reads, 1); assert.equal(writes, 1);
+  assert.equal(ranges[1][0], 101n);
+  now += 15_000; latest += 7n; await indexer.tick(); assert.equal(writes, 2);
+  const savedBlock = BigInt(durable!.last_block as string);
+  now += 300_000; latest += 10n; failCheckpoint = true;
+  await indexer.tick(); const failedFrom = ranges.at(-1)![0];
+  failCheckpoint = false; await indexer.tick();
+  assert.equal(ranges.at(-1)![0], failedFrom, "failed checkpoint must retry its range");
+  // The restart reads the last durable checkpoint, including a quiet tail.
+  now += 15_000; latest += 7n; await indexer.tick();
+  const restartBlock = BigInt(durable!.last_block as string);
+  assert.ok(restartBlock > savedBlock);
+  await new PerformanceIndexer(db, client, 84532, sources, () => now).tick();
+  assert.equal(reads, 2);
+  assert.equal(ranges.at(-1)![0], restartBlock + 1n);
+});
+
+test("events checkpoint immediately inside the quiet checkpoint interval", async () => {
+  let latest = 14n;
+  const writes: Array<{ table: string; row: Record<string, unknown> }> = [];
+  const client = {
+    getBytecode: async () => "0x1234", getBlockNumber: async () => latest,
+    getBlock: async () => ({ timestamp: 1796083200n }),
+    getLogs: async ({ fromBlock }: { fromBlock: bigint }) => fromBlock === 10n ? [staked] : [],
+  } as unknown as PublicClient;
+  const indexer = new PerformanceIndexer(database(writes), client, 84532, [{ address, league: "stocks", kind: "fixture", fromBlock: 0n }]);
+  await indexer.tick(); latest = 15n; await indexer.tick();
+  assert.equal(writes.filter((w) => w.table === "performance_stakes").length, 1);
+  assert.equal(writes.filter((w) => w.table === "performance_watermarks").length, 2);
+});

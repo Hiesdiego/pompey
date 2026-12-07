@@ -41,7 +41,8 @@ export class PerformanceIndexer {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy = false;
   private deployments = new Map<string, bigint>();
-  constructor(private db: SupabaseClient | null, private client: PublicClient, private chainId: number, private sources: PerformanceSource[]) {}
+  private readonly cursors = new Map<string, { next: bigint; deployment: bigint; savedAt: number }>();
+  constructor(private db: SupabaseClient | null, private client: PublicClient, private chainId: number, private sources: PerformanceSource[], private readonly now = Date.now) {}
   start() {
     if (!this.db || !this.sources.length) return;
     void this.tick();
@@ -62,11 +63,13 @@ export class PerformanceIndexer {
   }
   private async scan(source: PerformanceSource, target: bigint) {
     const address = source.address.toLowerCase();
-    const { data, error } = await this.db!.from("performance_watermarks").select("last_block,history_complete,scan_from_block").eq("chain_id", this.chainId).eq("contract_address", address).maybeSingle();
+    const cursor = this.cursors.get(address);
+    // Read durable progress once per process, not once per contract per tick.
+    const { data, error } = cursor ? { data: null, error: null } : await this.db!.from("performance_watermarks").select("last_block,history_complete,scan_from_block").eq("chain_id", this.chainId).eq("contract_address", address).maybeSingle();
     if (error) throw error;
     // Discover actual deployment, including legacy contracts. A configured scan
     // start belonging to a newer factory must never hide an older pool's history.
-    let deployment = data?.history_complete && data.scan_from_block !== null ? BigInt(data.scan_from_block) : this.deployments.get(address);
+    let deployment = cursor?.deployment ?? (data?.history_complete && data.scan_from_block !== null ? BigInt(data.scan_from_block) : this.deployments.get(address));
     if (deployment === undefined) {
       const code = await this.client.getBytecode({ address: source.address, blockNumber: target });
       if (!code || code === "0x") throw new Error("Performance source is not deployed on this chain");
@@ -79,7 +82,9 @@ export class PerformanceIndexer {
       deployment = low;
       this.deployments.set(address, deployment);
     }
-    let from = data?.history_complete ? BigInt(data.last_block) + 1n : deployment;
+    let from = cursor?.next ?? (data?.history_complete ? BigInt(data.last_block) + 1n : deployment);
+    let savedAt = cursor?.savedAt ?? 0;
+    const backfilling = from + 899n < target;
     // At most 4 bounded log reads per source per pass, even during backfill.
     for (let pass = 0; pass < 4 && from <= target; pass++) {
       const to = from + 899n < target ? from + 899n : target;
@@ -145,10 +150,18 @@ export class PerformanceIndexer {
           await save("performance_results", { ...identity, state: voided ? "voided" : "resolved", winner_bitmap: bitmap.toString(), payout_per_share: perShare, gross_pool: gross.toString(), winning_total: winning.toString(), resolved_at: timestamp }, "chain_id,contract_address,season_id,market_id");
         }
       }
-      const scannedThrough = new Date(Number((await this.client.getBlock({ blockNumber: to })).timestamp) * 1000).toISOString();
-      const { error: watermarkError } = await this.db!.from("performance_watermarks").upsert({ chain_id: this.chainId, contract_address: address, last_block: to.toString(), target_block: target.toString(), history_complete: true, scan_from_block: deployment.toString(), scanned_through: scannedThrough, updated_at: new Date().toISOString() }, { onConflict: "chain_id,contract_address" });
-      if (watermarkError) throw watermarkError;
+      // Checkpoint every backfill chunk and event-bearing chunk. Quiet live
+      // scans checkpoint every five minutes. A restart safely replays that
+      // bounded quiet tail; ledger upserts remain idempotent.
+      if (!savedAt || logs.length > 0 || backfilling || this.now() - savedAt >= 300_000) {
+        const scannedThrough = new Date(Number((await this.client.getBlock({ blockNumber: to })).timestamp) * 1000).toISOString();
+        const { error: watermarkError } = await this.db!.from("performance_watermarks").upsert({ chain_id: this.chainId, contract_address: address, last_block: to.toString(), target_block: target.toString(), history_complete: true, scan_from_block: deployment.toString(), scanned_through: scannedThrough, updated_at: new Date(this.now()).toISOString() }, { onConflict: "chain_id,contract_address" });
+        if (watermarkError) throw watermarkError;
+        savedAt = this.now();
+      }
       from = to + 1n;
+      // Advance only after all ledger writes and any required checkpoint succeed.
+      this.cursors.set(address, { next: from, deployment, savedAt });
     }
   }
 }

@@ -18,6 +18,11 @@ test("counts outgoing RPC request bytes and failed responses", async () => {
     assert.equal(counts["outbound_calls:rpc:eth_getLogs"], 1);
     assert.equal(counts["outbound_failures:rpc:eth_getLogs"], 1);
     assert.ok(counts["outbound_bytes:rpc:eth_getLogs"] > 50);
+    const dbResponse = await fetch("https://example.supabase.co/rest/v1/league_commentary_lines");
+    assert.equal(await dbResponse.text(), "failed");
+    // The clone is metered asynchronously without consuming the caller's body.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(meter.snapshot().counts["supabase_response_bytes:supabase:rest:v1:league_commentary_lines"], 6);
   } finally {
     globalThis.fetch = previousFetch;
   }

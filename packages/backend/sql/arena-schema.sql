@@ -1,4 +1,5 @@
 -- TICKR Stock Meme Arena, Supabase schema.
+-- Apply arena-cup-v2.sql after this base schema for the versioned cup scheduler.
 --
 -- Destination in the repo: packages/backend/sql/arena-schema.sql,
 -- alongside packages/backend/sql/cup-commentary.sql (the file that

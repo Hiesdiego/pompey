@@ -67,3 +67,31 @@ test("titles count completed cups by address across symbol changes", async () =>
   assert.equal(result.rankings[0].titles, 2);
   assert.equal(result.rankings[0].runnerUps, 1);
 });
+
+test("v2 bracket exposes staking time before kickoff and explains administrative advancement", async (t) => {
+  const base = Date.parse("2026-12-14T00:00:00Z");
+  t.mock.method(Date, "now", () => base);
+  const { buildArenaRouter } = await import("./arenaRoutes.js");
+  const tie = { round: "QF", tieIndex: 0, memeA: address, memeB: opponent, symbolA: "A", symbolB: "B",
+    clashId: 9, winner: null as string | null, status: "live", replays: 0 };
+  const deps = { registry: { getMemes: () => [] }, reader: {}, ratings: null,
+    cupService: { getCurrentCup: async () => ({ cup: { id: "cup", weekKey: "2026-12-14",
+      rulesVersion: 2, bracketSize: 8, status: "live" }, ties: [tie] }) } } as unknown as Parameters<typeof buildArenaRouter>[0];
+  const app = express(); app.use(buildArenaRouter(deps));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/arena/cups/current`;
+  try {
+    const read = async () => (await (await fetch(url)).json() as any).data.cup.rounds[0].ties[0];
+    const upcoming = await read();
+    assert.equal(upcoming.status, "upcoming");
+    assert.equal(upcoming.scheduledKickoff, base / 1000 + 4 * 3600);
+    assert.equal(upcoming.roundDeadline, base / 1000 + 86400);
+    tie.replays = 1; tie.status = "void_replay";
+    assert.equal((await read()).scheduledKickoff, base / 1000 + 18 * 3600);
+    tie.status = "advanced_deadline"; tie.winner = address;
+    const settled = await read();
+    assert.equal(settled.status, "settled");
+    assert.equal(settled.advancementReason, "round_deadline");
+  } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
+});

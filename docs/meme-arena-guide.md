@@ -368,6 +368,18 @@ After a clash resolves, claim from the clash page.
 
 ## The Weekly Meme Cup
 
+Cup rules are frozen at the draw. The original format described below remains
+in force for cups already running during the v2 rollout. New v2 cups use
+12-hour matches and at most one 5-hour replay, with staking opening as soon as
+each pairing is registered. Main matches start at 04:00 UTC on each round's
+day; replays, when needed and registered in time, start at 18:00 UTC. Staking
+closes at kickoff. Main matches require at least three hours of staking,
+replays one hour. Each round has a deadline at the following 00:00 UTC.
+If no valid result is available, the original higher seed advances without
+a match rating change after the unresolved market is confirmed voided.
+The market's stakes remain refundable. See [the v2 rollout](arena-cup-v2-rollout.md)
+for activation and operational details.
+
 The Weekly Meme Cup is a fully automatic knockout tournament for
 Arena memes. The system seeds it every Monday at 00:00 UTC, creates
 every tie, advances every winner, and completes the final by Sunday.

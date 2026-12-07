@@ -30,7 +30,7 @@ function clashQuestion(clash: ArenaClashMetadata): string | null {
   if (clash.windowDuration === 3600) {
     return `Will ${meme} outperform ${opponent} in the next hour?`;
   }
-  return `Will ${meme} outperform ${opponent} over the next 24 hours?`;
+  return `Will ${meme} outperform ${opponent} over the next ${(clash.windowDuration ?? 86400) / 3600} hours?`;
 }
 
 // Mirrors marketQuestion in app/markets/[id]/layout.tsx and the

@@ -5,6 +5,7 @@ import { Test } from "forge-std/Test.sol";
 import { TickToken } from "./TickToken.sol";
 import { StockERC1967Proxy } from "./StockERC1967Proxy.sol";
 import { MemeClashFactory } from "./MemeClashFactory.sol";
+import { MemeClashFactoryV1 } from "./legacy/MemeClashFactoryV1.sol";
 import { MemeClashConstants, OpponentKind } from "./MemeClashConstants.sol";
 
 /// @notice V2 mock used only to prove the UUPS proxy is upgradeable by the
@@ -1030,5 +1031,94 @@ contract MemeClashFactoryTest is Test {
         vm.prank(owner);
         factory.setTreasury(newTreasury);
         require(factory.treasury() == newTreasury, "treasury not updated");
+    }
+
+    function test_ScheduledCupOpensStakingNowForTwelveHoursOfPlay() public {
+        vm.startPrank(resolver);
+        tick.approve(address(factory), type(uint256).max);
+        uint64 kickoff = uint64(block.timestamp + 4 hours);
+        uint256 id = factory.createScheduledCupClash(MEME_TOKEN, "MEME", MEME_OPP_TOKEN, "OPP", 12 hours, kickoff);
+        vm.stopPrank();
+        (,,,,,,,, uint64 start, uint64 end, bool cupTie,) = factory.clashInfo(id);
+        assertEq(start, kickoff);
+        assertEq(end - start, 12 hours);
+        assertTrue(cupTie);
+        _stake(alice, id, 0, 50 ether);
+        vm.warp(kickoff - 1);
+        _stake(bob, id, 1, 50 ether);
+        vm.warp(kickoff);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(MemeClashFactory.BettingClosed.selector, id));
+        factory.stake(id, 0, 50 ether);
+    }
+
+    function test_ReplayFiveHoursAndIdempotentRegistration() public {
+        vm.startPrank(resolver);
+        tick.approve(address(factory), type(uint256).max);
+        uint64 kickoff = uint64(block.timestamp + 2 hours);
+        uint256 id = factory.createScheduledCupClash(MEME_TOKEN, "MEME", MEME_OPP_TOKEN, "OPP", 5 hours, kickoff);
+        uint256 balance = tick.balanceOf(resolver);
+        vm.warp(kickoff + 1);
+        uint256 again = factory.createScheduledCupClash(MEME_TOKEN, "MEME", MEME_OPP_TOKEN, "OPP", 5 hours, kickoff);
+        assertEq(again, id);
+        assertEq(factory.clashCount(), 1);
+        assertEq(tick.balanceOf(resolver), balance);
+        vm.stopPrank();
+        (,,,,,,,, uint64 start, uint64 end,,) = factory.clashInfo(id);
+        assertEq(end - start, 5 hours);
+    }
+
+    function test_ScheduledCupRejectsStrangersAndShortBettingPeriods() public {
+        vm.prank(creator);
+        vm.expectRevert(MemeClashFactory.OnlyResolver.selector);
+        factory.createScheduledCupClash(MEME_TOKEN, "MEME", MEME_OPP_TOKEN, "OPP", 12 hours, uint64(block.timestamp + 4 hours));
+        vm.prank(resolver);
+        vm.expectRevert(MemeClashFactory.InvalidParams.selector);
+        factory.createScheduledCupClash(MEME_TOKEN, "MEME", MEME_OPP_TOKEN, "OPP", 12 hours, uint64(block.timestamp + 2 hours));
+        vm.prank(resolver);
+        vm.expectRevert(MemeClashFactory.InvalidParams.selector);
+        factory.createScheduledCupClash(MEME_TOKEN, "MEME", MEME_OPP_TOKEN, "OPP", 5 hours, uint64(block.timestamp + 30 minutes));
+        vm.prank(resolver);
+        vm.expectRevert(abi.encodeWithSelector(MemeClashFactory.InvalidWindowDuration.selector, uint64(6 hours)));
+        factory.createScheduledCupClash(MEME_TOKEN, "MEME", MEME_OPP_TOKEN, "OPP", 6 hours, uint64(block.timestamp + 4 hours));
+    }
+
+    function test_UpgradeFromFrozenV1PreservesActiveStakeScheduleAndRefund() public {
+        MemeClashFactoryV1 oldImpl = new MemeClashFactoryV1();
+        MemeClashFactoryV1 old = MemeClashFactoryV1(address(new StockERC1967Proxy(address(oldImpl),
+            abi.encodeCall(MemeClashFactoryV1.initialize, (owner, address(tick), treasury, resolver)))));
+        vm.startPrank(creator);
+        tick.approve(address(old), type(uint256).max);
+        uint256 id = old.createClash(MEME_TOKEN, "MEME", OpponentKind.Meme, MEME_OPP_TOKEN, "OPP", STANDARD, true, "Arena");
+        vm.stopPrank();
+        vm.startPrank(alice);
+        tick.approve(address(old), type(uint256).max);
+        old.stake(id, 0, 50 ether);
+        vm.stopPrank();
+        (, bytes memory beforeInfo) = address(old).staticcall(abi.encodeWithSignature("clashInfo(uint256)", id));
+        (, bytes memory beforeSettlement) = address(old).staticcall(abi.encodeWithSignature("clashSettlement(uint256)", id));
+        MemeClashFactory nextImpl = new MemeClashFactory();
+        vm.prank(owner);
+        old.upgradeToAndCall(address(nextImpl), "");
+        MemeClashFactory next = MemeClashFactory(address(old));
+        (, bytes memory afterInfo) = address(next).staticcall(abi.encodeWithSignature("clashInfo(uint256)", id));
+        (, bytes memory afterSettlement) = address(next).staticcall(abi.encodeWithSignature("clashSettlement(uint256)", id));
+        assertEq(beforeInfo, afterInfo);
+        assertEq(beforeSettlement, afterSettlement);
+        assertEq(next.owner(), owner);
+        assertEq(next.clashCount(), 1);
+        assertEq(address(next.tick()), address(tick));
+        vm.prank(resolver);
+        next.voidClash(id);
+        uint256 balance = tick.balanceOf(alice);
+        vm.prank(alice);
+        next.claim(id);
+        assertEq(tick.balanceOf(alice), balance + 50 ether);
+        // Future rounds of the old cup still use 24h + 1h betting after the upgrade.
+        vm.prank(creator);
+        uint256 legacyRound = next.createClash(MEME_TOKEN, "MEME", OpponentKind.Meme, MEME_OPP_TOKEN, "OPP", STANDARD, true, "Arena");
+        (,,,,,,, uint64 created, uint64 start, uint64 end,,) = next.clashInfo(legacyRound);
+        assertEq(start - created, 1 hours);
+        assertEq(end - start, 24 hours);
     }
 }

@@ -34,7 +34,7 @@ export const ARENA_SCORING_COPY = {
   goalRule:
     "1 goal = 0.5% price move, half-up, with no negative scores, exactly like the crypto league. The scoreline displays the moves. The winner is decided by the raw percent moves, not by the rounded goals.",
   window:
-    "Standard window 24 hours, blitz window 1 hour. The window starts 1 hour after creation. Staking opens at creation and closes at window start, there is no in-play staking.",
+    "Open clashes run for 24 hours or 1 hour and start 1 hour after creation. Cup matches use their published kickoff and duration. Staking opens when a pairing is registered and closes at kickoff. There is no in-play staking.",
   feed: "Meme prices come from BaseStonk priceUsd. A stock opponent is priced from the Coinbase NAV source. A meme opponent is priced from BaseStonk priceUsd.",
   breaker:
     "Breaker: a raw move of 30% or more on either side inside the window voids the clash, the scoreline is ignored and stakes are refunded 1:1 through claim. A missing snapshot price also voids the clash.",

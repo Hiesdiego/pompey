@@ -165,8 +165,10 @@ contract MemeClashFactory is
     mapping(uint256 => mapping(address => mapping(uint256 => uint256))) public stakes; // clashId => user => outcome => amount
     mapping(uint256 => mapping(address => bool)) public claimed; // clashId => user => claimed/refunded
 
-    /// @notice Reserved storage for future upgrades. Never remove or reorder.
-    uint256[48] private __gap;
+    /// @notice V2 scheduled pairing index, consumes one slot of the original gap.
+    mapping(bytes32 => uint256) private _scheduledCupClashes;
+    /// @notice Remaining reserved storage. Preserve all preceding slot positions.
+    uint256[47] private __gap;
 
     event ClashCreated(
         uint256 indexed clashId,
@@ -243,6 +245,9 @@ contract MemeClashFactory is
     }
 
     function _authorizeUpgrade(address newImplementation) internal override onlyOwner {}
+
+    /// @notice Capability handshake for the versioned cup scheduler.
+    function cupRulesVersion() external pure returns (uint256) { return 2; }
 
     // =========================================================================
     // VIEWS (split into two tuples like StockMarketFactory, for compiler parity)
@@ -412,6 +417,58 @@ contract MemeClashFactory is
         bool cupTie,
         string calldata creatorName
     ) external nonReentrant returns (uint256 clashId) {
+        if (windowDuration != MemeClashConstants.BLITZ_WINDOW && windowDuration != MemeClashConstants.STANDARD_WINDOW) {
+            revert InvalidWindowDuration(windowDuration);
+        }
+        return _createClash(memeToken, memeSymbol, opponentKind, opponentToken, opponentSymbol,
+            windowDuration, cupTie, creatorName,
+            uint64(block.timestamp) + uint64(MemeClashConstants.WINDOW_LEAD));
+    }
+
+    /// @notice Register a cup pairing now and open staking until its scheduled kickoff.
+    /// Legacy createClash retains its original durations and one-hour lead, including
+    /// for later rounds and replays belonging to a cup already in progress.
+    function createScheduledCupClash(
+        address memeToken,
+        string calldata memeSymbol,
+        address opponentToken,
+        string calldata opponentSymbol,
+        uint64 windowDuration,
+        uint64 kickoff
+    ) external nonReentrant returns (uint256 clashId) {
+        if (msg.sender != resolver) revert OnlyResolver();
+        bytes32 key = keccak256(abi.encode(memeToken, opponentToken, windowDuration, kickoff));
+        uint256 existing = _scheduledCupClashes[key];
+        if (existing != 0) return existing - 1;
+        bool replay = windowDuration == MemeClashConstants.CUP_REPLAY_WINDOW;
+        if (!replay && windowDuration != MemeClashConstants.CUP_WINDOW) {
+            revert InvalidWindowDuration(windowDuration);
+        }
+        uint256 minLead = replay ? MemeClashConstants.CUP_REPLAY_BETTING_LEAD : MemeClashConstants.CUP_BETTING_LEAD;
+        if (uint256(kickoff) < block.timestamp + minLead) revert InvalidParams();
+        clashId = _createClash(memeToken, memeSymbol, OpponentKind.Meme, opponentToken, opponentSymbol,
+            windowDuration, true, "TICKR Arena", kickoff);
+        _scheduledCupClashes[key] = clashId + 1;
+    }
+
+    function scheduledCupClash(address memeToken, address opponentToken, uint64 duration, uint64 kickoff)
+        external view returns (bool exists, uint256 clashId)
+    {
+        uint256 stored = _scheduledCupClashes[keccak256(abi.encode(memeToken, opponentToken, duration, kickoff))];
+        return (stored != 0, stored == 0 ? 0 : stored - 1);
+    }
+
+    function _createClash(
+        address memeToken,
+        string memory memeSymbol,
+        OpponentKind opponentKind,
+        address opponentToken,
+        string memory opponentSymbol,
+        uint64 windowDuration,
+        bool cupTie,
+        string memory creatorName,
+        uint64 scheduledStart
+    ) internal returns (uint256 clashId) {
         // Validation and duplicate checks live in their own scope so their
         // locals are gone before the storage writes and the emit below
         // (solc stack-too-deep guard, same reason StockMarketFactory
@@ -439,11 +496,13 @@ contract MemeClashFactory is
             if (
                 uint256(windowDuration) != MemeClashConstants.BLITZ_WINDOW
                     && uint256(windowDuration) != MemeClashConstants.STANDARD_WINDOW
+                    && !(cupTie && (windowDuration == MemeClashConstants.CUP_WINDOW
+                        || windowDuration == MemeClashConstants.CUP_REPLAY_WINDOW))
             ) {
                 revert InvalidWindowDuration(windowDuration);
             }
 
-            windowStart = uint64(block.timestamp) + uint64(MemeClashConstants.WINDOW_LEAD);
+            windowStart = scheduledStart;
             windowEnd = windowStart + windowDuration;
 
             clashKey = _clashKey(memeToken, opponentToken, windowDuration);

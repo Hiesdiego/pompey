@@ -106,6 +106,9 @@ export const arenaConfig = {
    *  arenaConfigured() gates the whole stack on this one value. */
   factoryAddress: optionalAddress("ARENA_CLASH_FACTORY_ADDRESS"),
 
+  /** Explicit future Monday; empty keeps legacy rules. Existing cups are pinned in DB. */
+  cupV2FromWeek: optional("ARENA_CUP_V2_FROM_WEEK", ""),
+
   /** First block the MemeClashFactory exists at. Anchors any future
    *  event scan (the reader is multicall-based today, like the stock
    *  market reader). 0 = unset. */
@@ -199,6 +202,14 @@ export const arenaConfig = {
 } as const;
 
 export type ArenaConfig = typeof arenaConfig;
+
+if (arenaConfig.cupV2FromWeek !== "") {
+  const parsed = new Date(`${arenaConfig.cupV2FromWeek}T00:00:00.000Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(arenaConfig.cupV2FromWeek) || !Number.isFinite(parsed.getTime())
+    || parsed.getUTCDay() !== 1 || parsed.toISOString().slice(0, 10) !== arenaConfig.cupV2FromWeek) {
+    throw new Error("ARENA_CUP_V2_FROM_WEEK must be a Monday in YYYY-MM-DD format");
+  }
+}
 
 /** True only when the MemeClashFactory address is configured. Until
  *  then every Arena service stays idle, exactly like

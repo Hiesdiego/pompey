@@ -11,6 +11,7 @@
     "dev": "turbo run dev",
     "test": "turbo run test",
     "lint": "turbo run lint",
+    "typecheck": "pnpm -r exec tsc --noEmit",
     "deploy:cup:testnet": "pnpm --filter @tickr/contracts deploy:cup:testnet",
     "deploy:stock:testnet": "pnpm --filter @tickr/contracts deploy:stock:testnet",
     "schedule:stock:testnet": "pnpm --filter @tickr/contracts schedule:stock:testnet",

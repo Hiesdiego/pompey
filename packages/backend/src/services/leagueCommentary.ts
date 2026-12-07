@@ -49,6 +49,9 @@ export class LeagueCommentary {
   private day = "";
   private readonly backoff = new Map<Voice, number>();
   private readonly linesCache = new Map<string, { at: number; lines: LeagueCommentaryLine[] }>();
+  private readonly completed = new Set<string>();
+  private readonly lineReads = new Map<string, Promise<LeagueCommentaryLine[]>>();
+  private readonly observations = new Map<string, Observation[]>();
   private readonly goalHolds = new Map<string, GoalHold>();
 
   constructor(private readonly db: SupabaseClient | null, private readonly options: Options) {}
@@ -127,12 +130,26 @@ export class LeagueCommentary {
   async getLines(id: string): Promise<LeagueCommentaryLine[]> {
     if (!this.ready || !this.db) return [];
     const cached = this.linesCache.get(id);
-    if (cached && Date.now() - cached.at < 5_000) return cached.lines;
-    const { data, error } = await this.db.from("league_commentary_lines").select("event_id,voice,kind,line,tokens_used,created_at,minute,event,facts")
+    // Completed broadcasts are immutable. Live reads reconcile with other
+    // instances once a minute; successful local publishes update this cache.
+    if (cached && (this.completed.has(id) || Date.now() - cached.at < 60_000)) return cached.lines;
+    const pending = this.lineReads.get(id);
+    if (pending) return pending;
+    const read = this.loadLines(id).finally(() => this.lineReads.delete(id));
+    this.lineReads.set(id, read);
+    return read;
+  }
+
+  private async loadLines(id: string): Promise<LeagueCommentaryLine[]> {
+    const { data, error } = await this.db!.from("league_commentary_lines").select("event_id,voice,kind,line,tokens_used,created_at,minute,event,facts")
       .eq("scope", this.options.scope).eq("fixture_id", id).order("created_at", { ascending: true });
     if (error) throw error;
     const lines = (data ?? []).map((r) => ({ id: r.event_id, voice: r.voice as Voice, kind: r.kind as Kind, line: r.line, tokensUsed: r.tokens_used, createdAt: r.created_at, minute: r.minute ?? null, event: (r.event ?? null) as MatchEvent | null, facts: (r.facts ?? null) as Story | null }));
     this.linesCache.set(id, { at: Date.now(), lines });
+    if (lines.some((l) => l.kind === "post_match" && l.facts?.phase === "closing" && l.voice === "professional")) {
+      this.completed.add(id);
+      this.observations.delete(id);
+    }
     return lines;
   }
 
@@ -159,6 +176,7 @@ export class LeagueCommentary {
       }
       const rights = await this.rights();
       for (const f of this.options.fixtures()) {
+        if (this.completed.has(String(f.fixtureId))) continue;
         if (!rights.has(String(f.fixtureId)) || f.voided || !f.kickoffRevealed || Date.now() < f.kickoffMs) continue;
         try { await this.observe(f); }
         catch (error) { logger.warn("[LeagueCommentary] observation failed", { scope: this.options.scope, id: String(f.fixtureId), error: String(error) }); }
@@ -183,10 +201,14 @@ export class LeagueCommentary {
         if ((lines.length > before && !f.settled) || last.kind === "post_match") return;
       }
     }
-    const historyRead = await this.db!.from("league_commentary_observations").select("minute,score_a,score_b,bps_a,bps_b")
-      .eq("scope", this.options.scope).eq("fixture_id", id).order("minute", { ascending: true });
-    if (historyRead.error) throw historyRead.error;
-    const samples: Observation[] = (historyRead.data ?? []).map((r) => ({ minute: r.minute, scoreA: r.score_a, scoreB: r.score_b, bpsA: r.bps_a, bpsB: r.bps_b }));
+    let samples = this.observations.get(id);
+    if (!samples) {
+      const historyRead = await this.db!.from("league_commentary_observations").select("minute,score_a,score_b,bps_a,bps_b")
+        .eq("scope", this.options.scope).eq("fixture_id", id).order("minute", { ascending: true });
+      if (historyRead.error) throw historyRead.error;
+      samples = (historyRead.data ?? []).map((r) => ({ minute: r.minute, scoreA: r.score_a, scoreB: r.score_b, bpsA: r.bps_a, bpsB: r.bps_b }));
+      this.observations.set(id, samples);
+    }
     // Published events preserve swings within a minute; minute samples fill quiet gaps.
     const history = [...lines.flatMap((l) => l.facts ? [l.facts.current] : []), ...samples]
       .sort((a, b) => a.minute - b.minute).filter((entry, index, all) => index === 0 || JSON.stringify(entry) !== JSON.stringify(all[index - 1]));
@@ -229,6 +251,8 @@ export class LeagueCommentary {
     const observed = await this.db!.from("league_commentary_observations").upsert({ scope: this.options.scope, fixture_id: id, minute,
       score_a: score[0], score_b: score[1], bps_a: bpsA, bps_b: bpsB }, { onConflict: "scope,fixture_id,minute" });
     if (observed.error) throw observed.error;
+    const sampleIndex = samples.findIndex((sample) => sample.minute === minute);
+    if (sampleIndex < 0) samples.push(current); else samples[sampleIndex] = current;
     const bucket = Math.floor(minute / 5);
     const liveCapacity = Math.max(2, (Number(setting("COMMENTARY_MAX_LINES_PER_MATCH", "90")) || 90) - 8);
     const quietSlots = Math.max(1, Math.floor(liveCapacity / 6));
@@ -328,5 +352,10 @@ export class LeagueCommentary {
       generation_source: source, rejection_reason: rejection }).select("created_at").single();
     if (error) { if (error.code !== "23505") throw error; this.linesCache.delete(id); return; }
     lines.push({ id: eventId, voice, kind, line: text, tokensUsed, createdAt: data.created_at, minute: story.current.minute, event: story.event, facts: story });
+    this.linesCache.set(id, { at: Date.now(), lines });
+    if (kind === "post_match" && story.phase === "closing" && voice === "professional") {
+      this.completed.add(id);
+      this.observations.delete(id);
+    }
   }
 }

@@ -66,6 +66,10 @@ library MemeClashConstants {
     uint256 constant STANDARD_WINDOW = 24 hours;
     /// @notice The blitz clash window: 1 hour.
     uint256 constant BLITZ_WINDOW = 1 hours;
+    uint256 constant CUP_WINDOW = 12 hours;
+    uint256 constant CUP_REPLAY_WINDOW = 5 hours;
+    uint256 constant CUP_BETTING_LEAD = 3 hours;
+    uint256 constant CUP_REPLAY_BETTING_LEAD = 1 hours;
     /// @notice Recorded on every clash as voidAfter = windowEnd +
     /// VOID_WINDOW, for parity with StockMarketFactory's market shape.
     /// The clash void path itself does not wait for it: see

@@ -11,6 +11,7 @@ type Row = Record<string, unknown>;
 /** In-memory Supabase boundary: preserves unique rows and revision filters. */
 function database() {
   const tables = new Map<string, Row[]>();
+  const reads = new Map<string, number>();
   let failingVoice: string | null = null;
   const client = { from(table: string) {
     let action = "read", payload: Row = {}, single = false;
@@ -23,6 +24,7 @@ function database() {
       update(value: Row) { action = "update"; payload = value; return query; },
       maybeSingle() { single = true; return query; }, single() { single = true; return query; },
       then(resolve: (result: { data: Row | Row[] | null; error: { code: string } | null }) => unknown) {
+        if (action === "read") reads.set(table, (reads.get(table) ?? 0) + 1);
         const rows = tables.get(table) ?? []; tables.set(table, rows);
         let found = rows.filter((r) => filters.every(([key, value]) => r[key] === value));
         if (action === "upsert") {
@@ -47,7 +49,7 @@ function database() {
     };
     return query;
   } };
-  return { client: client as unknown as SupabaseClient, tables, failNextVoice: (voice: string) => { failingVoice = voice; } };
+  return { client: client as unknown as SupabaseClient, tables, reads, failNextVoice: (voice: string) => { failingVoice = voice; } };
 }
 
 function fixture(id: number, round = 0) {
@@ -140,6 +142,22 @@ test("a quiet game records samples without false goals or repeated quiet exchang
   assert.equal((await service.getLines("1")).length, count);
   assert.equal(b.db.tables.get("league_commentary_observations")?.length, 3);
   assert.equal((await service.getLines("1")).filter((l) => l.kind === "score").length, 0);
+  assert.equal(b.db.reads.get("league_commentary_observations"), 2); // schema probe + one history read
+});
+
+test("completed broadcasts are loaded once after restart and never polled again", async (t) => {
+  const b = await booth();
+  b.db.tables.set("league_commentary_lines", [{ scope: "stocks", fixture_id: "1", event_id: "close:professional",
+    kind: "post_match", voice: "professional", facts: { phase: "closing" }, line: "Goodbye", tokens_used: 0 }]);
+  const service = await b.start();
+  b.at(60); b.f.settled = true;
+  await service.tick();
+  const reads = b.db.reads.get("league_commentary_lines");
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 120_000);
+  await Promise.all([service.getLines("1"), service.getLines("1"), service.tick()]);
+  assert.equal(b.db.reads.get("league_commentary_lines"), reads);
+  assert.equal(b.db.reads.get("league_commentary_observations"), 1); // schema probe only
 });
 
 test("provisional scores produce momentum talk until stable, and Dee makes the held call", async () => {

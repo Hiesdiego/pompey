@@ -84,6 +84,14 @@ Yes needed strictly more.
 
 ## The Weekly Meme Cup and rankings
 
+Rules are fixed when each cup is drawn. Legacy cups retain 24-hour matches.
+V2 cups use 12-hour matches, a maximum of one 5-hour replay, and fixed daily
+deadlines. Pairings open for staking immediately when both participants are
+known; staking closes at scheduled kickoff. A missed replay window or no
+valid result by the deadline advances the original higher seed without a
+match rating change. Unresolved markets must be confirmed voided first,
+with stakes refundable. See [the v2 rules and rollout](arena-cup-v2-rollout.md).
+
 ### How does a meme qualify for the Weekly Meme Cup?
 
 Three conditions at seeding time, every Monday at 00:00 UTC: it

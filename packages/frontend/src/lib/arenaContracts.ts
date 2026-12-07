@@ -224,7 +224,8 @@ export function arenaClashQuestion(
   if (isBlitzWindow(windowDuration)) {
     return `Will ${meme} outperform ${opp} in the next hour?`;
   }
-  return `Will ${meme} outperform ${opp} over the next 24 hours?`;
+  const hours = windowDuration / 3600;
+  return `Will ${meme} outperform ${opp} over the next ${hours} hours?`;
 }
 
 /** Question for a clash summary, from its own fields. */
@@ -413,6 +414,9 @@ export interface RankingSide {
 
 /** One tie in the current cup bracket. */
 export interface CupTie {
+  scheduledKickoff?: number;
+  roundDeadline?: number;
+  advancementReason?: "round_deadline" | "no_valid_result" | null;
   round?: ArenaCupRoundId;
   tieIndex: number;
   seedA: number | null;
@@ -433,6 +437,7 @@ export interface CupRound {
 
 /** Shape from GET /api/arena/cups/current. */
 export interface CupBracket {
+  rulesVersion?: 1 | 2;
   id: string | number;
   weekStart: string;
   status: string;

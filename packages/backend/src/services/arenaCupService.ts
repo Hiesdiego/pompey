@@ -1,6 +1,10 @@
 /**
  * Weekly Meme Cup engine.
  *
+ * Cups pin their rules at the draw: v1 retains the original 24h matches
+ * and replay behavior described below. V2 uses arenaCupSchedule's fixed
+ * daily slots, 12h main matches, one 5h replay, and confirmed deadline voids.
+ *
  * Intended destination: packages/backend/src/services/arenaCupService.ts.
  *
  * THE CUP (locked design, 2026-11-20): every week, the top memes by
@@ -49,10 +53,14 @@ import {
   createArenaPublicClient,
 } from "../arenaConfig.js";
 import { logger } from "../lib/logger.js";
+import { AsyncCache } from "../lib/asyncCache.js";
 import { createStockFallbackTransport } from "./stockSnapshotSubmitter.js";
 import { MEME_CLASH_FACTORY_ABI } from "./arenaClashReader.js";
 import type { ArenaRegistryEntry } from "./arenaRegistryService.js";
 import type { ArenaRatings } from "./arenaRatings.js";
+import { cupRulesForWeek, cupRoundSchedule, canRegisterCupClash, CUP_MAIN_SECONDS, CUP_REPLAY_SECONDS } from "./arenaCupSchedule.js";
+import { CUP_V2_ABI, createdClashId, verifyCupV2Factory, finalizeExpiredCupClash, type CupFinalState } from "./arenaCupChain.js";
+import { arenaTransactions } from "./arenaTransactions.js";
 
 // ---------------------------------------------------------- pure maths
 
@@ -222,12 +230,13 @@ export interface ArenaCupTieRecord {
   symbolA: string | null;
   symbolB: string | null;
   clashId: number | null;
-  status: "pending" | "live" | "won" | "bye" | "void_replay" | "advanced_double_void";
+  status: "pending" | "live" | "won" | "bye" | "void_replay" | "advanced_double_void" | "advanced_deadline";
   winner: string | null;
   replays: number;
 }
 
 export interface ArenaCupRecord {
+  rulesVersion: 1 | 2;
   id: string;
   weekKey: string;
   status: "live" | "completed" | "skipped";
@@ -249,6 +258,8 @@ export type CupClashCreator = (args: {
   memeSymbol: string;
   opponentToken: `0x${string}`;
   opponentSymbol: string;
+  durationSeconds?: number;
+  kickoff?: number;
 }) => Promise<number>;
 
 export interface ArenaCupDeps {
@@ -261,24 +272,39 @@ export interface ArenaCupDeps {
   clashCreator?: CupClashCreator;
   /** Notified after any tie state change (reader cache busting). */
   onTieChanged?: (tie: ArenaCupTieRecord) => void;
+  verifyV2?: () => Promise<void>;
+  finalizeExpired?: (id: number) => Promise<CupFinalState>;
 }
 
 export class ArenaCupService {
+  private readonly tieReads = new AsyncCache<number, ArenaCupTieRecord | null>(60_000);
+  private readonly featuredReads = new AsyncCache<string, Set<number>>(60_000, 1);
   private readonly db: SupabaseClient | null;
   private readonly ratings: ArenaRatings | null;
   private readonly getMemes: () => ArenaRegistryEntry[];
   private readonly clashCreator: CupClashCreator;
+  private readonly productionCreator: CupClashCreator = (args) => createCupClash(args);
   private readonly onTieChanged: ((tie: ArenaCupTieRecord) => void) | undefined;
   /** clashId to tie, for resolution routing. Rebuilt from the DB on
    *  demand; the DB is the source of truth, this is only a shortcut. */
   private readonly tieByClash = new Map<number, string>();
+  private readonly verifyV2: () => Promise<void>;
+  private readonly finalizeExpired: (id: number) => Promise<CupFinalState>;
+  private work: Promise<unknown> = Promise.resolve();
+  private serialized<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.work.then(fn, fn);
+    this.work = next.catch(() => undefined);
+    return next;
+  }
 
   constructor(deps: ArenaCupDeps) {
     this.db = deps.db;
     this.ratings = deps.ratings;
     this.getMemes = deps.getMemes;
     this.onTieChanged = deps.onTieChanged;
-    this.clashCreator = deps.clashCreator ?? ((args) => createCupClash(args));
+    this.clashCreator = deps.clashCreator ?? this.productionCreator;
+    this.verifyV2 = deps.verifyV2 ?? verifyCupV2Factory;
+    this.finalizeExpired = deps.finalizeExpired ?? finalizeExpiredCupClash;
   }
 
   /**
@@ -288,7 +314,12 @@ export class ArenaCupService {
    * the week key is the lock.
    */
   async tick(nowMs: number = Date.now()): Promise<void> {
+    return this.serialized(() => this.tickInternal(nowMs));
+  }
+
+  private async tickInternal(nowMs: number): Promise<void> {
     if (!this.db || !arenaConfigured()) return;
+    await this.maintainV2Cups(nowMs);
     const weekKey = weekKeyMonday(nowMs);
     const { data, error } = await this.db
       .from("arena_cups")
@@ -305,6 +336,8 @@ export class ArenaCupService {
    *  is not retried every pass). */
   async seedCup(weekKey: string, nowMs: number = Date.now()): Promise<ArenaCupRecord | null> {
     if (!this.db) return null;
+    const rulesVersion = cupRulesForWeek(weekKey, arenaConfig.cupV2FromWeek);
+    if (rulesVersion === 2) await this.verifyV2();
     const snapshots = await this.loadSnapshots();
     const qualifiers = qualifyMemes(this.getMemes(), snapshots, nowMs, arenaConfig.creation.minLiquidityUsd);
     const field = selectField(qualifiers);
@@ -312,12 +345,14 @@ export class ArenaCupService {
       .from("arena_cups")
       .insert({
         week_key: weekKey,
+        rules_version: rulesVersion,
+        draw: rulesVersion === 2 && field ? field.seeds.map((q) => ({ address: q.entry.address, symbol: q.entry.symbol })) : null,
         status: field ? "live" : "skipped",
         bracket_size: field?.bracketSize ?? null,
         field_size: field?.seeds.length ?? qualifiers.length,
         seeded_at: new Date(nowMs).toISOString(),
       })
-      .select("id,week_key,status,bracket_size,field_size,champion,champion_symbol,runner_up,runner_up_symbol,seeded_at,completed_at")
+      .select("id,week_key,status,bracket_size,field_size,champion,champion_symbol,runner_up,runner_up_symbol,seeded_at,completed_at,rules_version")
       .single();
     if (cupError) throw cupError;
     const cup = cupFromDb(cupRow);
@@ -351,9 +386,13 @@ export class ArenaCupService {
    * advances the bracket when the round completes.
    */
   async onClashResolved(clashId: number, winnerOutcome: 0 | 1): Promise<void> {
+    return this.serialized(() => this.recordResolved(clashId, winnerOutcome));
+  }
+
+  private async recordResolved(clashId: number, winnerOutcome: 0 | 1): Promise<void> {
     if (!this.db) return;
     const tie = await this.findTieByClash(clashId);
-    if (!tie || tie.status === "won" || tie.status === "bye") return;
+    if (!tie || tie.winner !== null || tie.clashId !== clashId) return;
     const winnerAddress = winnerOutcome === 0 ? tie.memeA : tie.memeB;
     const loserAddress = winnerOutcome === 0 ? tie.memeB : tie.memeA;
     if (!winnerAddress || !loserAddress) return;
@@ -379,9 +418,26 @@ export class ArenaCupService {
    * (lower seed number) advances with NO rating change.
    */
   async onClashVoided(clashId: number): Promise<void> {
+    return this.serialized(() => this.recordVoided(clashId));
+  }
+
+  private async recordVoided(clashId: number): Promise<void> {
     if (!this.db) return;
     const tie = await this.findTieByClash(clashId);
-    if (!tie || tie.status === "won" || tie.status === "bye") return;
+    if (!tie || tie.winner !== null || tie.clashId !== clashId) return;
+    const cup = await this.loadCup(tie.cupId);
+    if (cup.rulesVersion === 2) {
+      const schedule = cupRoundSchedule(cup.weekKey, cup.bracketSize!, tie.round);
+      if (tie.replays === 0 && canRegisterCupClash(schedule.replayKickoff, true, Date.now() / 1000)) {
+        await this.updateTie(tie.id, { status: "pending", clashId: null, replays: 1 });
+        tie.clashId = null;
+        tie.replays = 1;
+        await this.registerV2Clash(cup, tie, Date.now());
+      } else {
+        await this.advanceSeed(tie, Date.now() / 1000 >= schedule.deadline ? "advanced_deadline" : "advanced_double_void");
+      }
+      return;
+    }
     if (tie.replays < 1 && tie.memeA && tie.memeB) {
       const newClashId = await this.clashCreator({
         memeToken: tie.memeA as `0x${string}`,
@@ -423,9 +479,18 @@ export class ArenaCupService {
     return this.findTieByClash(clashId);
   }
 
+  async getRulesForClash(clashId: number): Promise<1 | 2> {
+    const tie = await this.findTieByClash(clashId);
+    return tie ? (await this.loadCup(tie.cupId)).rulesVersion : 1;
+  }
+
   /** Featured flags live in arena_featured_clashes, managed out of
    *  band by TICKR; this read serves the reader and commentary. */
   async getFeaturedClashIds(): Promise<Set<number>> {
+    return this.featuredReads.get("featured", () => this.readFeaturedClashIds());
+  }
+
+  private async readFeaturedClashIds(): Promise<Set<number>> {
     if (!this.db) return new Set();
     const { data, error } = await this.db.from("arena_featured_clashes").select("clash_id");
     if (error) throw error;
@@ -437,7 +502,7 @@ export class ArenaCupService {
     if (!this.db) return [];
     const { data, error } = await this.db
       .from("arena_cups")
-      .select("id,week_key,status,bracket_size,field_size,champion,champion_symbol,runner_up,runner_up_symbol,seeded_at,completed_at")
+      .select("id,week_key,status,bracket_size,field_size,champion,champion_symbol,runner_up,runner_up_symbol,seeded_at,completed_at,rules_version")
       .order("week_key", { ascending: false })
       .limit(52);
     if (error) throw error;
@@ -449,7 +514,7 @@ export class ArenaCupService {
     if (!this.db) return null;
     const { data, error } = await this.db
       .from("arena_cups")
-      .select("id,week_key,status,bracket_size,field_size,champion,champion_symbol,runner_up,runner_up_symbol,seeded_at,completed_at")
+      .select("id,week_key,status,bracket_size,field_size,champion,champion_symbol,runner_up,runner_up_symbol,seeded_at,completed_at,rules_version")
       .eq("status", "live")
       .order("week_key", { ascending: false })
       .limit(1);
@@ -461,6 +526,80 @@ export class ArenaCupService {
   }
 
   // ---------------------------------------------------------- internals
+
+  private async loadCup(id: string): Promise<ArenaCupRecord> {
+    const { data, error } = await this.db!.from("arena_cups").select("*").eq("id", id).single();
+    if (error || !data) throw error ?? new Error("Cup not found");
+    return cupFromDb(data);
+  }
+
+  private async advanceSeed(tie: ArenaCupTieRecord, status: "advanced_deadline" | "advanced_double_void") {
+    if (tie.winner !== null) return;
+    const winner = tie.seedA! < tie.seedB! ? tie.memeA : tie.memeB;
+    if (!winner) throw new Error("Cannot advance a cup tie without both seeds");
+    await this.updateTie(tie.id, { status, winner });
+    await this.maybeAdvanceRound(tie.cupId, tie.round);
+  }
+
+  private async registerV2Clash(cup: ArenaCupRecord, tie: ArenaCupTieRecord, nowMs: number) {
+    if (tie.clashId !== null || tie.winner !== null) return;
+    const schedule = cupRoundSchedule(cup.weekKey, cup.bracketSize!, tie.round);
+    const kickoff = tie.replays === 0 ? schedule.kickoff : schedule.replayKickoff;
+    // Production creator also checks on-chain idempotency before the lead check:
+    // recover a mined creation whose DB update failed, even after kickoff.
+    if (!canRegisterCupClash(kickoff, tie.replays > 0, nowMs / 1000)) {
+      if (this.clashCreator !== this.productionCreator) return;
+      const existing = await createArenaPublicClient().readContract({ address: arenaConfig.factoryAddress,
+        abi: CUP_V2_ABI, functionName: "scheduledCupClash", args: [tie.memeA as `0x${string}`,
+          tie.memeB as `0x${string}`, BigInt(tie.replays === 0 ? CUP_MAIN_SECONDS : CUP_REPLAY_SECONDS), BigInt(kickoff)] });
+      if (!existing[0]) return;
+    }
+    const clashId = await this.clashCreator({ memeToken: tie.memeA as `0x${string}`, memeSymbol: tie.symbolA!,
+      opponentToken: tie.memeB as `0x${string}`, opponentSymbol: tie.symbolB!,
+      durationSeconds: tie.replays === 0 ? CUP_MAIN_SECONDS : CUP_REPLAY_SECONDS, kickoff });
+    const { error } = await this.db!.from("arena_cup_clashes").upsert({ clash_id: clashId, tie_id: tie.id,
+      attempt: tie.replays }, { onConflict: "clash_id" });
+    if (error) throw error;
+    await this.updateTie(tie.id, { clashId, status: tie.replays === 0 ? "live" : "void_replay" });
+  }
+
+  private async maintainV2Cups(nowMs: number) {
+    const { data, error } = await this.db!.from("arena_cups").select("*").eq("status", "live").eq("rules_version", 2);
+    if (error) throw error;
+    for (const row of data ?? []) {
+      const cup = cupFromDb(row);
+      const draw = row.draw as Array<{ address: string; symbol: string }> | null;
+      if (draw?.length && cup.bracketSize) {
+        const field: CupField = { seeds: draw.map((q, i) => qualifiedStub(q.address, q.symbol, i + 1)),
+          bracketSize: cup.bracketSize, byes: 0, rounds: roundIdsFor(cup.bracketSize) };
+        await this.createRound(cup, field.rounds[0], firstRoundPairings(field), nowMs);
+      }
+      for (const tie of await this.loadTies(cup.id)) {
+        try {
+          if (tie.winner !== null) {
+            // Recover a crash between recording the winner and registering the next pairing.
+            await this.maybeAdvanceRound(cup.id, tie.round);
+            continue;
+          }
+          await this.registerV2Clash(cup, tie, nowMs);
+          const current = (await this.loadTies(cup.id)).find((t) => t.id === tie.id)!;
+          const schedule = cupRoundSchedule(cup.weekKey, cup.bracketSize!, tie.round);
+          if (nowMs / 1000 < schedule.deadline) continue;
+          if (current.clashId !== null) {
+            const settled = await this.finalizeExpired(current.clashId);
+            if (settled.state === 1 && settled.winner !== null) {
+              await this.recordResolved(current.clashId, settled.winner);
+              continue;
+            }
+            if (settled.state !== 2) throw new Error("Deadline clash is still open; advancement deferred");
+          }
+          await this.advanceSeed(current, "advanced_deadline");
+        } catch (err) {
+          logger.error("[ArenaCup] scheduled tie maintenance failed", { tieId: tie.id, error: String(err) });
+        }
+      }
+    }
+  }
 
   private async loadSnapshots(): Promise<Map<string, ArenaVolumeSnapshotDay[]>> {
     const out = new Map<string, ArenaVolumeSnapshotDay[]>();
@@ -488,12 +627,25 @@ export class ArenaCupService {
   private async createRound(
     cup: ArenaCupRecord,
     round: ArenaRoundId,
-    pairings: Array<{ seedA: number; seedB: number | null; memeA: QualifiedMeme; memeB: QualifiedMeme | null }>,
+    pairings: Array<{ seedA: number; seedB: number | null; memeA: QualifiedMeme; memeB: QualifiedMeme | null; tieIndex?: number }>,
     nowMs: number
   ): Promise<void> {
     if (!this.db) return;
-    for (let tieIndex = 0; tieIndex < pairings.length; tieIndex++) {
-      const p = pairings[tieIndex];
+    for (let pairIndex = 0; pairIndex < pairings.length; pairIndex++) {
+      const p = pairings[pairIndex];
+      const tieIndex = p.tieIndex ?? pairIndex;
+      if (cup.rulesVersion === 2) {
+        if ((await this.loadTies(cup.id)).some((t) => t.round === round && t.tieIndex === tieIndex)) continue;
+        const { data, error } = await this.db.from("arena_cup_ties").insert({ cup_id: cup.id, round,
+          tie_index: tieIndex, seed_a: p.seedA, seed_b: p.seedB, meme_a: p.memeA.entry.address,
+          meme_b: p.memeB!.entry.address, symbol_a: p.memeA.entry.symbol, symbol_b: p.memeB!.entry.symbol,
+          status: "pending", clash_id: null, winner: null, replays: 0 }).select("*").single();
+        if (error) throw error;
+        // Persist first: retries cannot create a second pairing or charge a second seed.
+        try { await this.registerV2Clash(cup, tieFromDb(data), nowMs); }
+        catch (err) { logger.error("[ArenaCup] pairing registered; chain creation pending retry", { error: String(err) }); }
+        continue;
+      }
       if (p.memeB === null) {
         // Bye: instantly won by the seeded meme. No clash, no rating.
         const { data, error } = await this.db
@@ -546,6 +698,7 @@ export class ArenaCupService {
         .single();
       if (error) throw error;
       this.tieByClash.set(clashId, data.id as string);
+      this.tieReads.delete(clashId);
       logger.info("[ArenaCup] tie clash created", {
         cupId: cup.id,
         round,
@@ -560,12 +713,28 @@ export class ArenaCupService {
   private async maybeAdvanceRound(cupId: string, round: ArenaRoundId): Promise<void> {
     if (!this.db) return;
     const ties = await this.loadTies(cupId);
+    const versionedCup = await this.loadCup(cupId);
+    if (versionedCup.status !== "live") return;
+    if (versionedCup.rulesVersion === 2 && round !== "F") {
+      const rounds = roundIdsFor(versionedCup.bracketSize!);
+      const next = rounds[rounds.indexOf(round) + 1];
+      for (const a of ties.filter((t) => t.round === round && t.tieIndex % 2 === 0 && t.winner !== null)) {
+        const b = ties.find((t) => t.round === round && t.tieIndex === a.tieIndex + 1);
+        if (!b?.winner) continue;
+        const seed = (t: ArenaCupTieRecord) => t.winner === t.memeA ? t.seedA! : t.seedB!;
+        const symbol = (t: ArenaCupTieRecord) => (t.winner === t.memeA ? t.symbolA : t.symbolB) ?? "";
+        await this.createRound(versionedCup, next, [{ tieIndex: a.tieIndex / 2,
+          seedA: seed(a), seedB: seed(b), memeA: qualifiedStub(a.winner!, symbol(a), seed(a)),
+          memeB: qualifiedStub(b.winner, symbol(b), seed(b)) }], Date.now());
+      }
+      return;
+    }
     const roundTies = ties.filter((t) => t.round === round);
     const finished = roundTies.every((t) => t.winner !== null);
     if (!finished || roundTies.length === 0) return;
     const { data: cupRow, error } = await this.db
       .from("arena_cups")
-      .select("id,week_key,status,bracket_size,field_size,champion,champion_symbol,runner_up,runner_up_symbol,seeded_at,completed_at")
+      .select("id,week_key,status,bracket_size,field_size,champion,champion_symbol,runner_up,runner_up_symbol,seeded_at,completed_at,rules_version")
       .eq("id", cupId)
       .single();
     if (error) throw error;
@@ -628,6 +797,10 @@ export class ArenaCupService {
   }
 
   private async findTieByClash(clashId: number): Promise<ArenaCupTieRecord | null> {
+    return this.tieReads.get(clashId, () => this.readTieByClash(clashId));
+  }
+
+  private async readTieByClash(clashId: number): Promise<ArenaCupTieRecord | null> {
     if (!this.db) return null;
     const { data, error } = await this.db
       .from("arena_cup_ties")
@@ -635,7 +808,16 @@ export class ArenaCupService {
       .eq("clash_id", clashId)
       .limit(1);
     if (error) throw error;
-    if (!data || data.length === 0) return null;
+    if (!data || data.length === 0) {
+      const { data: link, error: linkError } = await this.db.from("arena_cup_clashes")
+        .select("tie_id").eq("clash_id", clashId).limit(1);
+      if (linkError) throw linkError;
+      if (!link?.length) return null;
+      const { data: archived, error: archivedError } = await this.db.from("arena_cup_ties")
+        .select("*").eq("id", link[0].tie_id).single();
+      if (archivedError) throw archivedError;
+      return archived ? tieFromDb(archived) : null;
+    }
     const tie = tieFromDb(data[0]);
     this.tieByClash.set(clashId, tie.id);
     return tie;
@@ -643,7 +825,7 @@ export class ArenaCupService {
 
   private async updateTie(
     tieId: string,
-    patch: Partial<{ status: ArenaCupTieRecord["status"]; winner: string | null; clashId: number; replays: number }>
+    patch: Partial<{ status: ArenaCupTieRecord["status"]; winner: string | null; clashId: number | null; replays: number }>
   ): Promise<void> {
     if (!this.db) return;
     const dbPatch: Record<string, unknown> = {};
@@ -653,6 +835,8 @@ export class ArenaCupService {
     if (patch.replays !== undefined) dbPatch.replays = patch.replays;
     const { error } = await this.db.from("arena_cup_ties").update(dbPatch).eq("id", tieId);
     if (error) throw error;
+    // A tie may have moved to a replay clash; invalidate negative lookups too.
+    this.tieReads.clear();
     if (this.onTieChanged) {
       const { data } = await this.db
         .from("arena_cup_ties")
@@ -715,7 +899,7 @@ function qualifiedStub(address: string, symbol: string, seed: number): Qualified
 
 let sharedWallet: { walletClient: WalletClient; account: PrivateKeyAccount; chain: Chain } | null = null;
 
-function cupWallet(): { walletClient: WalletClient; account: PrivateKeyAccount; chain: Chain } {
+export function cupWallet(): { walletClient: WalletClient; account: PrivateKeyAccount; chain: Chain } {
   if (sharedWallet) return sharedWallet;
   const signerKey = arenaSignerPrivateKey();
   if (!signerKey) {
@@ -733,50 +917,58 @@ function cupWallet(): { walletClient: WalletClient; account: PrivateKeyAccount; 
 }
 
 /**
- * The production cup clash creator: createClash on the factory with
- * opponentKind Meme (1), a 24h window, cupTie true, creatorName
- * "TICKR Arena". The clash id is read back from clashCount before and
- * after (ids are sequential from 0). Writes are serialized by the
- * keeper's pass discipline: the cup service is driven from keeper
- * passes, never concurrently with keeper resolutions.
+ * Production creator: legacy cups use createClash with their original
+ * 24h duration; v2 cups use the scheduled entry point. Creation waits for
+ * a confirmed receipt and uses the emitted or idempotently stored ID,
+ * rather than predicting clashCount. All Arena writers share one signer lane.
  */
-export async function createCupClash(args: {
-  memeToken: `0x${string}`;
-  memeSymbol: string;
-  opponentToken: `0x${string}`;
-  opponentSymbol: string;
-}): Promise<number> {
+export async function createCupClash(args: Parameters<CupClashCreator>[0]): Promise<number> {
   const { walletClient, account, chain } = cupWallet();
   const factory = arenaConfig.factoryAddress;
   const publicClient = createArenaPublicClient();
-  const before = (await publicClient.readContract({
-    address: factory,
-    abi: MEME_CLASH_FACTORY_ABI,
-    functionName: "clashCount",
-  })) as bigint;
-  await walletClient.writeContract({
-    address: factory,
-    abi: MEME_CLASH_FACTORY_ABI,
-    functionName: "createClash",
-    args: [
-      args.memeToken,
-      args.memeSymbol,
-      1,
-      args.opponentToken,
-      args.opponentSymbol,
-      BigInt(arenaConfig.windows.standardSeconds),
-      true,
-      "TICKR Arena",
-    ],
-    chain,
-    account,
+  return arenaTransactions.enqueue(async () => {
+    if (args.kickoff !== undefined) {
+      const scheduledArgs = [args.memeToken, args.opponentToken, BigInt(args.durationSeconds!), BigInt(args.kickoff)] as const;
+      const existing = await publicClient.readContract({ address: factory, abi: CUP_V2_ABI,
+        functionName: "scheduledCupClash", args: scheduledArgs });
+      if (existing[0]) return Number(existing[1]);
+      const hash = await walletClient.writeContract({ address: factory, abi: CUP_V2_ABI,
+        functionName: "createScheduledCupClash", args: [args.memeToken, args.memeSymbol, args.opponentToken,
+          args.opponentSymbol, BigInt(args.durationSeconds!), BigInt(args.kickoff)], account, chain });
+      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== "success") throw new Error("Scheduled cup creation reverted");
+      const created = await publicClient.readContract({ address: factory, abi: CUP_V2_ABI,
+        functionName: "scheduledCupClash", args: scheduledArgs });
+      if (!created[0]) throw new Error("Scheduled cup clash missing after receipt");
+      return Number(created[1]);
+    }
+    const hash = await walletClient.writeContract({
+      address: factory,
+      abi: MEME_CLASH_FACTORY_ABI,
+      functionName: "createClash",
+      args: [
+        args.memeToken,
+        args.memeSymbol,
+        1,
+        args.opponentToken,
+        args.opponentSymbol,
+        BigInt(arenaConfig.windows.standardSeconds),
+        true,
+        "TICKR Arena",
+      ],
+      chain,
+      account,
+    });
+    const receipt = await publicClient.waitForTransactionReceipt({ hash });
+    if (receipt.status !== "success") throw new Error("Legacy cup creation reverted");
+    return createdClashId(receipt.logs);
   });
-  return Number(before);
 }
 
 // ---------------------------------------------------------- db mapping
 
 function cupFromDb(row: {
+  rules_version?: number;
   id: string;
   week_key: string;
   status: string;
@@ -790,6 +982,7 @@ function cupFromDb(row: {
   completed_at: string | null;
 }): ArenaCupRecord {
   return {
+    rulesVersion: row.rules_version === 2 ? 2 : 1,
     id: row.id,
     weekKey: row.week_key,
     status: row.status as ArenaCupRecord["status"],

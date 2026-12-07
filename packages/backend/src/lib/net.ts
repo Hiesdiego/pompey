@@ -95,7 +95,7 @@ class Meter {
 
   checkBudget(): number {
     const projected = Object.entries(this.snapshot().projectedMonthly)
-      .filter(([key]) => key.startsWith("outbound_bytes:"))
+      .filter(([key]) => key.startsWith("outbound_bytes:") || key.startsWith("supabase_response_bytes:"))
       .reduce((sum, [, bytes]) => sum + bytes, 0);
     const now = Date.now();
     if (now - this.startedAt >= 60 * 60_000 &&

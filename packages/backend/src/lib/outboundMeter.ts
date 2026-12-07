@@ -1,7 +1,7 @@
 import { logger } from "./logger.js";
 import { meter } from "./net.js";
 
-type Usage = { bytes: number; calls: number; failures: number };
+type Usage = { bytes: number; responseBytes: number; calls: number; failures: number };
 
 const windowUsage = new Map<string, Usage>();
 let installed = false;
@@ -40,7 +40,7 @@ function groupFor(url: URL, body: RequestInit["body"]): string {
 }
 
 function record(group: string, bytes: number, failed: boolean): void {
-  const current = windowUsage.get(group) ?? { bytes: 0, calls: 0, failures: 0 };
+  const current = windowUsage.get(group) ?? { bytes: 0, responseBytes: 0, calls: 0, failures: 0 };
   current.bytes += bytes;
   current.calls++;
   if (failed) current.failures++;
@@ -70,6 +70,24 @@ export function installOutboundMeter(): void {
     try {
       const response = await originalFetch(input, init);
       record(group, bytes, !response.ok);
+      // These bytes leave Supabase and consume its egress allowance. Count
+      // decoded response bodies separately from request traffic. Drain a clone
+      // without retaining chunks or delaying the caller; never log the body.
+      if (group.startsWith("supabase:") && response.body) {
+        const reader = response.clone().body!.getReader();
+        void (async () => {
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              meter.count(`supabase_response_bytes:${group}`, value.byteLength);
+              const usage = windowUsage.get(group);
+              if (usage) usage.responseBytes += value.byteLength;
+            }
+          } catch { /* Observability must not affect the database request. */ }
+          finally { reader.releaseLock(); }
+        })();
+      }
       return response;
     } catch (error) {
       record(group, bytes, true);
@@ -78,9 +96,9 @@ export function installOutboundMeter(): void {
   };
   const timer = setInterval(() => {
     const groups = [...windowUsage.entries()]
-      .sort((a, b) => b[1].bytes - a[1].bytes)
+      .sort((a, b) => (b[1].bytes + b[1].responseBytes) - (a[1].bytes + a[1].responseBytes))
       .map(([group, usage]) => ({ group, ...usage }));
-    logger.info("[net] outbound request bytes by source", { windowMinutes: 5, groups });
+    logger.info("[net] request and Supabase response bytes by source", { windowMinutes: 5, groups });
     windowUsage.clear();
   }, 5 * 60_000);
   timer.unref?.();

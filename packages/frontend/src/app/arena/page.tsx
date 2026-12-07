@@ -56,6 +56,7 @@ function SideRow({ side, seed, isWinner }: { side: RankingSide | null; seed: num
 }
 
 function TieCard({ tie }: { tie: CupTie }) {
+  const stakingOpen = tie.clashId !== null && !tie.winner && tie.scheduledKickoff !== undefined && Date.now() / 1000 < tie.scheduledKickoff;
   const winnerIsA = tie.winner !== null && tie.memeA !== null && tie.winner.toLowerCase() === tie.memeA.address.toLowerCase();
   const winnerIsB = tie.winner !== null && tie.memeB !== null && tie.winner.toLowerCase() === tie.memeB.address.toLowerCase();
   const body = (
@@ -63,10 +64,10 @@ function TieCard({ tie }: { tie: CupTie }) {
       <SideRow side={tie.memeA} seed={tie.seedA} isWinner={winnerIsA} />
       <SideRow side={tie.memeB} seed={tie.seedB} isWinner={winnerIsB} />
       <p className="text-xs text-zinc-500">
-        {tie.memeB === null && tie.memeA !== null
+        {stakingOpen ? "Staking open" : tie.memeB === null && tie.memeA !== null
           ? "Waiting for the opponent to be decided."
           : tie.status === "settled"
-            ? "Settled"
+            ? tie.advancementReason ? "Higher seed advances, no valid match result" : "Settled"
             : tie.status === "inplay"
               ? "In play"
               : tie.status === "voided"
@@ -74,6 +75,9 @@ function TieCard({ tie }: { tie: CupTie }) {
                 : "Upcoming"}
         {tie.clashId !== null ? ` · Clash #${tie.clashId}` : ""}
       </p>
+      {tie.scheduledKickoff && !tie.winner && (
+        <p className="text-xs text-zinc-500">Kickoff: {new Date(tie.scheduledKickoff * 1000).toLocaleString("en-GB", { timeZone: "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} UTC</p>
+      )}
     </div>
   );
   if (tie.clashId !== null) {
@@ -148,6 +152,7 @@ export default function ArenaPage() {
             <p className="text-sm text-zinc-500">
               Week of {formatUtcDate(cup.weekStart)} · Status: {cup.status}
             </p>
+            {cup.rulesVersion === 2 && <p className="text-sm text-zinc-500">12-hour matches. One 5-hour replay if time allows. Staking opens when each pairing is registered and closes at kickoff. If no valid result is available by the round deadline, the original higher seed advances without a match rating change.</p>}
             {cup.rounds.map((round) => (
               <div key={round.round}>
                 <h3 className="mb-3 font-display text-base font-bold">{cupBracketRoundLabel(round, cup.bracketSize)}</h3>

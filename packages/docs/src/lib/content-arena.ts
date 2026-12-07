@@ -350,8 +350,10 @@ export const ARENA_CUP_SECTION: ArenaDocsSection = {
   slug: "stock-meme-arena/weekly-cup",
   title: "Weekly Meme Cup",
   group: "stock-meme-arena",
-  updated: "2026-11-20",
+  updated: "2026-12-07",
   body: [
+    "Rules are fixed at the draw. Cups already running during the upgrade retain their original 24 hour matches and replay rules. New v2 cups use 12 hour matches and at most one 5 hour replay. Each pairing registers and opens staking as soon as both memes are known, with a scheduled kickoff and at least 3 hours of staking for a main match or 1 hour for a replay. Each round has a fixed daily deadline. If no valid result is available, the original higher seed advances without a match rating change after the market is confirmed voided, making stakes refundable. A replay that cannot fit its staking period before kickoff is skipped. The original format below continues to apply to legacy cups.",
+    "",
     "The Weekly Meme Cup is a fully automatic knockout tournament for Arena memes. The system seeds it every Monday at 00:00 UTC, creates every tie, advances every winner, and completes the final by Sunday. Nobody enters by hand and nobody seeds by hand.",
     "",
     "Qualification: a meme qualifies only if all three conditions hold at seeding time. First, it launched at least 48 hours before seeding. Second, its live pool liquidity is at or above the floor, 5000 USD. Third, it ranks in the top 32 by total trading volume over the 7 days before seeding. Volume decides the field, and volume decides the seeds: the highest volume meme is seed 1.",

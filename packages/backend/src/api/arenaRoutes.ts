@@ -72,6 +72,7 @@ import type { ArenaClashReader, ArenaClashSummary } from "../services/arenaClash
 import type { ArenaRatings } from "../services/arenaRatings.js";
 import type { ArenaCupService, ArenaCupTieRecord } from "../services/arenaCupService.js";
 import type { ArenaCommentary, ArenaCommentaryLine } from "../services/arenaCommentary.js";
+import { cupRoundSchedule } from "../services/arenaCupSchedule.js";
 
 const gzipAsync = promisify(gzip);
 
@@ -320,10 +321,21 @@ export function buildArenaRouter(deps: ArenaApiDeps): Router {
         .map((round, index) => ({
           round: index,
           roundId: round,
-          ties: (byRound.get(round) ?? []).sort((a, b) => a.tieIndex - b.tieIndex).map((tie) => ({
-            ...tie, memeA: side(tie.memeA, tie.symbolA), memeB: side(tie.memeB, tie.symbolB),
-            status: ["won", "bye", "advanced_double_void"].includes(tie.status) ? "settled" : tie.status === "live" ? "inplay" : tie.status === "void_replay" ? "voided" : "upcoming",
-          })),
+          ties: (byRound.get(round) ?? []).sort((a, b) => a.tieIndex - b.tieIndex).map((tie) => {
+            const schedule = current.cup.rulesVersion === 2 && current.cup.bracketSize
+              ? cupRoundSchedule(current.cup.weekKey, current.cup.bracketSize, tie.round) : null;
+            const kickoff = schedule ? (tie.replays > 0 ? schedule.replayKickoff : schedule.kickoff) : null;
+            const status = tie.winner !== null && tie.winner !== undefined ? "settled"
+              : ["live", "void_replay"].includes(tie.status) && (kickoff === null || Date.now() / 1000 >= kickoff)
+                ? "inplay" : "upcoming";
+            return {
+              ...tie, memeA: side(tie.memeA, tie.symbolA), memeB: side(tie.memeB, tie.symbolB),
+              ...(schedule ? { scheduledKickoff: kickoff, roundDeadline: schedule.deadline } : {}),
+              advancementReason: tie.status === "advanced_deadline" ? "round_deadline"
+                : tie.status === "advanced_double_void" ? "no_valid_result" : null,
+              status,
+            };
+          }),
         }));
       res.json({ ok: true, data: { cup: { ...current.cup, weekStart: current.cup.weekKey, rounds } } });
     } catch (err) {
