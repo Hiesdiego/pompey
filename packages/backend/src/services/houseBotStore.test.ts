@@ -90,3 +90,24 @@ test("overlapping writes retain changes made while the first request is in fligh
     assert.equal(patches.length, 2);
   } finally { finishFirst(); await store.release(); }
 });
+
+test("an unsigned stake after a confirmed approval removes its old hash on the JSON wire", async () => {
+  const row: any = { version: 2, pending: { requestId: "approval", hash: "approval-hash" } };
+  const store = new HouseBotStore({ rpc: async (name: string, args: any) => {
+    if (name.endsWith("acquire")) return { data: structuredClone(row) };
+    if (name.endsWith("save_patch")) {
+      const patch = JSON.parse(JSON.stringify(args.p_patch));
+      for (const op of patch) {
+        assert.ok(op.remove || Object.hasOwn(op, "value"), "every JSON patch needs a value or removal");
+        if (op.remove) delete row.pending[op.path.at(-1)];
+        else row.pending[op.path.at(-1)] = op.value;
+      }
+    }
+    return { data: true };
+  } } as any, "test");
+  try {
+    await store.acquire();
+    await store.save({ version: 2, pending: { requestId: "stake", hash: undefined } });
+    assert.deepEqual(row.pending, { requestId: "stake" });
+  } finally { await store.release(); }
+});

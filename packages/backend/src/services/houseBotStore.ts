@@ -51,7 +51,10 @@ export class HouseBotStore {
   }
 
   async save(state: unknown): Promise<void> {
-    const next = structuredClone(state);
+    // Match the JSON actually stored by PostgREST. In particular, a new
+    // unsigned request has hash: undefined; that must remove the previous
+    // approval hash rather than emit a patch with a missing value.
+    const next: unknown = JSON.parse(JSON.stringify(state));
     const write = this.writes.then(() => this.saveSnapshot(next));
     this.writes = write.catch(() => {});
     return write;
