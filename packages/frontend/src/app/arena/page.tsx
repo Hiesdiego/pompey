@@ -114,6 +114,16 @@ export default function ArenaPage() {
   const cup = currentCupQuery.data?.cup ?? null;
   const cups = (cupsQuery.data?.cups ?? []).filter((cup) => cup.status === "completed");
   const rankings = (rankingsQuery.data?.rankings ?? []).slice(0, 140);
+  const symbolCounts = new Map<string, number>();
+  for (const row of rankings) {
+    const key = arenaDisplaySymbol(row.symbol).toUpperCase();
+    symbolCounts.set(key, (symbolCounts.get(key) ?? 0) + 1);
+  }
+  const rankingSymbol = (row: typeof rankings[number]) => {
+    const symbol = arenaDisplaySymbol(row.symbol);
+    return (symbolCounts.get(symbol.toUpperCase()) ?? 0) > 1
+      ? `${symbol} (${row.address.slice(0, 8)}...${row.address.slice(-6)})` : symbol;
+  };
   const loading = currentCupQuery.isLoading || cupsQuery.isLoading || rankingsQuery.isLoading;
   const error = currentCupQuery.error ?? cupsQuery.error ?? rankingsQuery.error;
 
@@ -152,7 +162,7 @@ export default function ArenaPage() {
             <p className="text-sm text-zinc-500">
               Week of {formatUtcDate(cup.weekStart)} · Status: {cup.status}
             </p>
-            {cup.rulesVersion === 2 && <p className="text-sm text-zinc-500">12-hour matches. One 5-hour replay if time allows. Staking opens when each pairing is registered and closes at kickoff. If no valid result is available by the round deadline, the original higher seed advances without a match rating change.</p>}
+            {cup.rulesVersion === 2 && <p className="text-sm text-zinc-500">12-hour matches. One 5-hour replay if time allows. Staking opens when each pairing is registered and closes at kickoff. If no valid result is available by the round deadline, the original higher seed advances and earns a rankings win. Voided stakes remain refundable.</p>}
             {cup.rounds.map((round) => (
               <div key={round.round}>
                 <h3 className="mb-3 font-display text-base font-bold">{cupBracketRoundLabel(round, cup.bracketSize)}</h3>
@@ -188,11 +198,11 @@ export default function ArenaPage() {
       <section>
         <h2 className="mb-2 font-display text-lg font-bold text-zinc-950 dark:text-white">Rankings</h2>
         <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
-          Elo style points from cup matches only, starting at 1000. Rankings never affect qualification or seeding.
+          Elo style points from cup advances, starting at 1000. Each decided pairing counts once, including tiebreak advances; byes do not count. Rankings never affect qualification or seeding.
           {rankingsQuery.data?.updatedAt ? ` Updated ${formatUtcDate(rankingsQuery.data.updatedAt)}.` : ""}
         </p>
         {rankingsQuery.isError ? <ErrorState message="Could not load rankings." onRetry={() => void rankingsQuery.refetch()} /> : rankings.length === 0 ? (
-          <EmptyState title="No rankings yet" message="Rankings appear after the first cup matches settle." />
+          <EmptyState title="No rankings yet" message="Rankings appear after the first contested cup pairing is decided." />
         ) : (
           <>
           <ol aria-label="Meme cup rankings" className="space-y-3 sm:hidden">
@@ -200,7 +210,7 @@ export default function ArenaPage() {
               <div className="flex min-w-0 items-center gap-3">
                 <span className="shrink-0 font-display text-sm font-bold tabular-nums text-zinc-500">#{row.rank}</span>
                 <MemeLogo symbol={row.symbol} logoUrl={row.logoUrl} imageUrl={row.imageUrl} size={32} />
-                <div className="min-w-0 flex-1"><p className="break-words text-sm font-bold">{row.name}</p><p className="break-words text-xs text-zinc-500">{arenaDisplaySymbol(row.symbol)}</p></div>
+                <div className="min-w-0 flex-1"><p className="break-words text-sm font-bold">{row.name}</p><p className="break-words text-xs text-zinc-500" title={row.address}>{rankingSymbol(row)}</p></div>
               </div>
               <div className="mt-3 flex items-baseline justify-between gap-3"><span className="text-xs text-zinc-500">Points</span><span className="font-display text-lg font-bold tabular-nums">{row.points.toLocaleString()}</span></div>
               <dl className="mt-3 grid grid-cols-4 gap-2 border-t border-black/[.06] pt-3 dark:border-white/[.07]">
@@ -228,7 +238,7 @@ export default function ArenaPage() {
                     <td className="px-4 py-3">
                       <span className="inline-flex min-w-0 items-center gap-2">
                         <MemeLogo symbol={row.symbol} logoUrl={row.logoUrl} imageUrl={row.imageUrl} size={28} />
-                        <span className="min-w-0 max-w-60"><span className="block truncate font-semibold" title={row.name}>{row.name}</span><span className="block truncate text-xs text-zinc-500">{arenaDisplaySymbol(row.symbol)}</span></span>
+                        <span className="min-w-0 max-w-60"><span className="block truncate font-semibold" title={row.name}>{row.name}</span><span className="block truncate text-xs text-zinc-500" title={row.address}>{rankingSymbol(row)}</span></span>
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right font-display font-bold tabular-nums">{row.points.toLocaleString()}</td>

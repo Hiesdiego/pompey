@@ -19,6 +19,7 @@ class MemoryDb {
     let one = false;
     const query: any = {
       select: () => query,
+      is: (key: string, value: unknown) => { filters.push((r) => r[key] === value); return query; },
       eq: (key: string, value: unknown) => { filters.push((r) => r[key] === value); return query; },
       gte: (key: string, value: unknown) => { filters.push((r) => r[key] >= value!); return query; },
       order: () => query, limit: () => query,
@@ -62,12 +63,11 @@ function tie(db: MemoryDb, index: number, clash = index, round = "QF") {
 async function service(db: MemoryDb, state: { state: number; winner: 0 | 1 | null } = { state: 2, winner: null }) {
   const { ArenaCupService } = await import("./arenaCupService.js");
   const calls: Array<Parameters<import("./arenaCupService.js").CupClashCreator>[0]> = [];
-  const ratings: unknown[] = [];
   const instance = new ArenaCupService({ db: db as unknown as SupabaseClient, getMemes: () => [],
-    ratings: { applyTieResult: async (r: unknown) => { ratings.push(r); } } as any,
+    ratings: null,
     clashCreator: async (args) => { calls.push(args); return 100 + calls.length; },
     verifyV2: async () => {}, finalizeExpired: async () => state });
-  return { instance, calls, ratings };
+  return { instance, calls };
 }
 
 test("Arena metadata shares reads, caches non-cup clashes, and invalidates after replay writes", async () => {
@@ -83,6 +83,21 @@ test("Arena metadata shares reads, caches non-cup clashes, and invalidates after
   assert.equal(await instance.getTieForClash(101), null);
   await instance.onClashVoided(0);
   assert.equal((await instance.getTieForClash(101))?.replays, 1);
+});
+
+test("a second keeper's cached callback cannot decide an old clash or overwrite a winner", async () => {
+  const db = new MemoryDb(); cup(db, 1); const a = tie(db, 0); tie(db, 1);
+  const first = (await service(db)).instance;
+  const second = (await service(db)).instance;
+  await second.getTieForClash(0);
+  await first.onClashVoided(0);
+  await second.onClashResolved(0, 1);
+  assert.equal(a.clash_id, 101);
+  assert.equal(a.winner, null);
+  await first.getTieForClash(101);
+  await second.onClashResolved(101, 0);
+  await first.onClashResolved(101, 1);
+  assert.equal(a.winner, addr(1));
 });
 
 test("full bracket fits five days, with 12h main, 5h replay and a daily deadline", () => {
@@ -130,7 +145,7 @@ test("v2 opens the next pairing immediately when its two winners are known", asy
 test("one 5h replay only; repeated and late callbacks cannot change advancement or ratings", async (t) => {
   t.mock.method(Date, "now", () => base + 16 * 3600_000);
   const db = new MemoryDb(); cup(db, 2); const a = tie(db, 0);
-  const { instance, calls, ratings } = await service(db);
+  const { instance, calls } = await service(db);
   await instance.onClashVoided(0);
   assert.equal(calls[0].durationSeconds, 18000);
   assert.equal(calls[0].kickoff, base / 1000 + 18 * 3600);
@@ -142,7 +157,6 @@ test("one 5h replay only; repeated and late callbacks cannot change advancement 
   assert.equal(a.status, "advanced_double_void");
   await instance.onClashResolved(101, 1);
   assert.equal(a.winner, addr(1));
-  assert.equal(ratings.length, 0);
   assert.equal(calls.length, 1);
 });
 
@@ -159,10 +173,9 @@ test("deadline advances only after confirmed void; valid on-chain results still 
   t.mock.method(Date, "now", () => base + 86400_000);
   for (const state of [{ state: 0, winner: null }, { state: 2, winner: null }, { state: 1, winner: 1 }] as const) {
     const db = new MemoryDb(); cup(db, 2); const a = tie(db, 0);
-    const { instance, ratings } = await service(db, state);
+    const { instance } = await service(db, state);
     await instance.tick(Date.now());
     assert.equal(a.winner, state.state === 0 ? null : state.state === 2 ? addr(1) : addr(2));
-    assert.equal(ratings.length, state.state === 1 ? 1 : 0);
   }
 });
 

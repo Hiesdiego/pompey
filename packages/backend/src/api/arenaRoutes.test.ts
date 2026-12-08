@@ -53,19 +53,46 @@ test("Arena API supplies dates, hydrated sides and usable bracket rounds", async
   } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
 });
 
-test("titles count completed cups by address across symbol changes", async () => {
+test("rankings map the atomic database projection to the API shape", async () => {
   const { ArenaRatings } = await import("../services/arenaRatings.js");
-  const db = { from: (table: string) => ({ select: () => table === "arena_ratings" ? {
-    gte: () => ({ order: () => ({ limit: async () => ({ data: [{ address, symbol: "NEW", points: 1100,
-      wins: 3, losses: 1, appearances: 2, first_appearance_at: "2026-11-01" }], error: null }) }) }),
-  } : { eq: async (_column: string, status: string) => {
-    assert.equal(status, "completed");
-    return { data: [{ champion: address.toUpperCase(), runner_up: opponent }, { champion: address, runner_up: opponent },
-      { champion: opponent, runner_up: address }], error: null };
-  } } }) } as unknown as SupabaseClient;
+  const db = { rpc: async (name: string, args: unknown) => {
+    assert.equal(name, "arena_get_rankings");
+    assert.deepEqual(args, { board_limit: 140 });
+    return { data: [{ address, symbol: "NEW", points: 1100, wins: 3, losses: 1,
+      appearances: 2, first_appearance_at: "2026-11-01", titles: 2, runner_ups: 1 }], error: null };
+  } } as unknown as SupabaseClient;
   const result = await new ArenaRatings(db).getRankings();
   assert.equal(result.rankings[0].titles, 2);
   assert.equal(result.rankings[0].runnerUps, 1);
+  assert.equal(result.rankings[0].firstAppearanceAt, "2026-11-01");
+  assert.equal(result.rankings[0].rank, 1);
+});
+
+test("a schema-first rollout gap reads bracket advances instead of stale rating rows", async () => {
+  const { ArenaRatings } = await import("../services/arenaRatings.js");
+  let joinedRead = false;
+  const db = {
+    rpc: async () => ({ data: null, error: { code: "PGRST202" } }),
+    from: (table: string) => {
+      assert.equal(table, "arena_cups");
+      return { select: (columns: string) => {
+        assert.ok(columns.includes("arena_cup_ties("));
+        joinedRead = true;
+        return { order: () => ({ limit: async () => ({ error: null, data: [{
+          id: "cup", week_key: "2026-11-30", seeded_at: "2026-11-30", created_at: "2026-11-30",
+          status: "completed", champion: address, runner_up: opponent,
+          arena_cup_ties: [{ id: "tie", round: "F", tie_index: 0, meme_a: address, meme_b: opponent,
+            symbol_a: "SAME", symbol_b: "SAME", winner: address, status: "advanced_double_void", created_at: "2026-11-30" }],
+        }] }) }) };
+      } };
+    },
+  } as unknown as SupabaseClient;
+  const result = await new ArenaRatings(db).getRankings();
+  assert.ok(joinedRead);
+  assert.deepEqual(result.rankings.map((r) => [r.points, r.wins, r.losses, r.titles, r.runnerUps]),
+    [[1030, 1, 0, 1, 0], [970, 0, 1, 0, 1]]);
+  await assert.rejects(new ArenaRatings({ rpc: async () => ({ error: { code: "42501" } }) } as unknown as SupabaseClient)
+    .getRankings(), (err: unknown) => (err as { code: string }).code === "42501");
 });
 
 test("v2 bracket exposes staking time before kickoff and explains administrative advancement", async (t) => {

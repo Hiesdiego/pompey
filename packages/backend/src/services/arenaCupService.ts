@@ -37,9 +37,10 @@
  *
  * CUP REPLAYS (keeper duty (c), driven from here): a cup tie whose
  * clash ends Voided is recreated ONCE with the same pairing. A second
- * void advances the higher seed (lower seed number) with NO rating
- * change. onClashVoided() owns that state machine; the keeper calls
- * it and performs the recreation through the same creator hook.
+ * void advances the higher seed (lower seed number). Every contested
+ * advancement counts as a rankings win, including seed decisions.
+ * onClashVoided() owns that state machine; the keeper calls it and
+ * performs the recreation through the same creator hook.
  */
 
 import { createWalletClient, type WalletClient, type Chain } from "viem";
@@ -280,7 +281,6 @@ export class ArenaCupService {
   private readonly tieReads = new AsyncCache<number, ArenaCupTieRecord | null>(60_000);
   private readonly featuredReads = new AsyncCache<string, Set<number>>(60_000, 1);
   private readonly db: SupabaseClient | null;
-  private readonly ratings: ArenaRatings | null;
   private readonly getMemes: () => ArenaRegistryEntry[];
   private readonly clashCreator: CupClashCreator;
   private readonly productionCreator: CupClashCreator = (args) => createCupClash(args);
@@ -299,7 +299,6 @@ export class ArenaCupService {
 
   constructor(deps: ArenaCupDeps) {
     this.db = deps.db;
-    this.ratings = deps.ratings;
     this.getMemes = deps.getMemes;
     this.onTieChanged = deps.onTieChanged;
     this.clashCreator = deps.clashCreator ?? this.productionCreator;
@@ -369,12 +368,6 @@ export class ArenaCupService {
       bracketSize: field.bracketSize,
       byes: field.byes,
     });
-    // Appearances: once per meme per cup (ratings count cups played).
-    if (this.ratings) {
-      for (const seed of field.seeds) {
-        await this.ratings.markAppearance(seed.entry.address, seed.entry.symbol, cup.id);
-      }
-    }
     await this.createRound(cup, field.rounds[0], firstRoundPairings(field), nowMs);
     return cup;
   }
@@ -396,18 +389,8 @@ export class ArenaCupService {
     const winnerAddress = winnerOutcome === 0 ? tie.memeA : tie.memeB;
     const loserAddress = winnerOutcome === 0 ? tie.memeB : tie.memeA;
     if (!winnerAddress || !loserAddress) return;
-    await this.updateTie(tie.id, { status: "won", winner: winnerAddress });
-    if (this.ratings) {
-      const winnerSymbol = winnerOutcome === 0 ? tie.symbolA : tie.symbolB;
-      const loserSymbol = winnerOutcome === 0 ? tie.symbolB : tie.symbolA;
-      await this.ratings.applyTieResult({
-        winner: { address: winnerAddress, symbol: winnerSymbol ?? "" },
-        loser: { address: loserAddress, symbol: loserSymbol ?? "" },
-        round: tie.round,
-        cupId: tie.cupId,
-        clashId,
-      });
-    }
+    if (!await this.updateTie(tie.id, { status: "won", winner: winnerAddress }, clashId)) return;
+    // The database projects ratings atomically with the winner update.
     logger.info("[ArenaCup] tie resolved", { cupId: tie.cupId, round: tie.round, tieIndex: tie.tieIndex, winner: winnerAddress });
     await this.maybeAdvanceRound(tie.cupId, tie.round);
   }
@@ -415,7 +398,7 @@ export class ArenaCupService {
   /**
    * A cup clash ended Voided (breaker or missing price). First void:
    * recreate the same pairing once. Second void: the higher seed
-   * (lower seed number) advances with NO rating change.
+   * (lower seed number) advances and earns the rankings win.
    */
   async onClashVoided(clashId: number): Promise<void> {
     return this.serialized(() => this.recordVoided(clashId));
@@ -429,7 +412,7 @@ export class ArenaCupService {
     if (cup.rulesVersion === 2) {
       const schedule = cupRoundSchedule(cup.weekKey, cup.bracketSize!, tie.round);
       if (tie.replays === 0 && canRegisterCupClash(schedule.replayKickoff, true, Date.now() / 1000)) {
-        await this.updateTie(tie.id, { status: "pending", clashId: null, replays: 1 });
+        if (!await this.updateTie(tie.id, { status: "pending", clashId: null, replays: 1 }, clashId)) return;
         tie.clashId = null;
         tie.replays = 1;
         await this.registerV2Clash(cup, tie, Date.now());
@@ -445,7 +428,7 @@ export class ArenaCupService {
         opponentToken: tie.memeB as `0x${string}`,
         opponentSymbol: tie.symbolB ?? "",
       });
-      await this.updateTie(tie.id, { status: "void_replay", clashId: newClashId, replays: tie.replays + 1 });
+      if (!await this.updateTie(tie.id, { status: "void_replay", clashId: newClashId, replays: tie.replays + 1 }, clashId)) return;
       this.tieByClash.set(newClashId, tie.id);
       logger.warn("[ArenaCup] cup tie voided, replay clash created", {
         cupId: tie.cupId,
@@ -456,21 +439,7 @@ export class ArenaCupService {
       });
       return;
     }
-    // Second void: higher seed advances, no rating change.
-    const winner =
-      tie.seedA !== null && tie.seedB !== null
-        ? tie.seedA < tie.seedB
-          ? tie.memeA
-          : tie.memeB
-        : tie.memeA;
-    await this.updateTie(tie.id, { status: "advanced_double_void", winner });
-    logger.warn("[ArenaCup] cup tie voided twice, higher seed advances without rating change", {
-      cupId: tie.cupId,
-      round: tie.round,
-      tieIndex: tie.tieIndex,
-      winner,
-    });
-    await this.maybeAdvanceRound(tie.cupId, tie.round);
+    await this.advanceSeed(tie, "advanced_double_void");
   }
 
   /** Cup lookup for the reader: the tie a clash belongs to, if any. */
@@ -535,9 +504,11 @@ export class ArenaCupService {
 
   private async advanceSeed(tie: ArenaCupTieRecord, status: "advanced_deadline" | "advanced_double_void") {
     if (tie.winner !== null) return;
-    const winner = tie.seedA! < tie.seedB! ? tie.memeA : tie.memeB;
-    if (!winner) throw new Error("Cannot advance a cup tie without both seeds");
-    await this.updateTie(tie.id, { status, winner });
+    if (!tie.memeA || !tie.memeB || tie.seedA === null || tie.seedB === null || tie.seedA === tie.seedB) {
+      throw new Error("Cannot advance a cup tie without two distinct seeds and opponents");
+    }
+    const winner = tie.seedA < tie.seedB ? tie.memeA : tie.memeB;
+    if (!await this.updateTie(tie.id, { status, winner }, tie.clashId)) return;
     await this.maybeAdvanceRound(tie.cupId, tie.round);
   }
 
@@ -825,18 +796,24 @@ export class ArenaCupService {
 
   private async updateTie(
     tieId: string,
-    patch: Partial<{ status: ArenaCupTieRecord["status"]; winner: string | null; clashId: number | null; replays: number }>
-  ): Promise<void> {
-    if (!this.db) return;
+    patch: Partial<{ status: ArenaCupTieRecord["status"]; winner: string | null; clashId: number | null; replays: number }>,
+    expectedClashId?: number | null,
+  ): Promise<boolean> {
+    if (!this.db) return false;
     const dbPatch: Record<string, unknown> = {};
     if (patch.status !== undefined) dbPatch.status = patch.status;
     if (patch.winner !== undefined) dbPatch.winner = patch.winner;
     if (patch.clashId !== undefined) dbPatch.clash_id = patch.clashId;
     if (patch.replays !== undefined) dbPatch.replays = patch.replays;
-    const { error } = await this.db.from("arena_cup_ties").update(dbPatch).eq("id", tieId);
+    let query = this.db.from("arena_cup_ties").update(dbPatch).eq("id", tieId).is("winner", null);
+    if (expectedClashId !== undefined) {
+      query = expectedClashId === null ? query.is("clash_id", null) : query.eq("clash_id", expectedClashId);
+    }
+    const { data: changed, error } = await query.select("id");
     if (error) throw error;
     // A tie may have moved to a replay clash; invalidate negative lookups too.
     this.tieReads.clear();
+    if (!changed?.length) return false;
     if (this.onTieChanged) {
       const { data } = await this.db
         .from("arena_cup_ties")
@@ -845,6 +822,7 @@ export class ArenaCupService {
         .single();
       if (data) this.onTieChanged(tieFromDb(data));
     }
+    return true;
   }
 }
 

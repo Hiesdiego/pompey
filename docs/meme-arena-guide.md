@@ -375,9 +375,10 @@ each pairing is registered. Main matches start at 04:00 UTC on each round's
 day; replays, when needed and registered in time, start at 18:00 UTC. Staking
 closes at kickoff. Main matches require at least three hours of staking,
 replays one hour. Each round has a deadline at the following 00:00 UTC.
-If no valid result is available, the original higher seed advances without
-a match rating change after the unresolved market is confirmed voided.
-The market's stakes remain refundable. See [the v2 rollout](arena-cup-v2-rollout.md)
+If no valid result is available, the original higher seed advances after the
+unresolved market is confirmed voided. Every contested advancement counts once
+for rankings, including seed decisions. The market's stakes remain refundable.
+See [the v2 rollout](arena-cup-v2-rollout.md)
 for activation and operational details.
 
 The Weekly Meme Cup is a fully automatic knockout tournament for
@@ -490,6 +491,13 @@ data page at /arena. They record who has won cup matches over time.
   A meme with no cup appearance has no rating yet.
 - Cup matches only: only Weekly Meme Cup matches change rankings.
   Open clashes never count, no matter how large the pool.
+- Every contested bracket advancement records one win, one loss, and one
+  Elo update at the round's K, including replay wins and seed/deadline decisions.
+  A voided original awaiting replay contributes nothing. Byes do not count.
+- Qualification alone does not put a meme on the board. A contested pairing
+  must have been decided. The historical TEST fixture is excluded by address.
+- Ratings are rebuilt from bracket decisions in cup, round and bracket-slot
+  order. Corrected history and live processing therefore produce the same board.
 - No decay: points persist across weeks. A rating earned in one week
   is the rating the meme carries into the next cup it qualifies for.
   Sitting out a week does not cost points.

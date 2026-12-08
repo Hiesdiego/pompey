@@ -352,7 +352,7 @@ export const ARENA_CUP_SECTION: ArenaDocsSection = {
   group: "stock-meme-arena",
   updated: "2026-12-07",
   body: [
-    "Rules are fixed at the draw. Cups already running during the upgrade retain their original 24 hour matches and replay rules. New v2 cups use 12 hour matches and at most one 5 hour replay. Each pairing registers and opens staking as soon as both memes are known, with a scheduled kickoff and at least 3 hours of staking for a main match or 1 hour for a replay. Each round has a fixed daily deadline. If no valid result is available, the original higher seed advances without a match rating change after the market is confirmed voided, making stakes refundable. A replay that cannot fit its staking period before kickoff is skipped. The original format below continues to apply to legacy cups.",
+    "Rules are fixed at the draw. Cups already running during the upgrade retain their original 24 hour matches and replay rules. New v2 cups use 12 hour matches and at most one 5 hour replay. Each pairing registers and opens staking as soon as both memes are known, with a scheduled kickoff and at least 3 hours of staking for a main match or 1 hour for a replay. Each round has a fixed daily deadline. If no valid result is available, the original higher seed advances and earns a rankings win after the market is confirmed voided, making stakes refundable. A replay that cannot fit its staking period before kickoff is skipped. The original format below continues to apply to legacy cups.",
     "",
     "The Weekly Meme Cup is a fully automatic knockout tournament for Arena memes. The system seeds it every Monday at 00:00 UTC, creates every tie, advances every winner, and completes the final by Sunday. Nobody enters by hand and nobody seeds by hand.",
     "",
@@ -380,7 +380,7 @@ export const ARENA_RANKINGS_SECTION: ArenaDocsSection = {
   body: [
     "Rankings are an Elo-style points table for Arena memes, shown on the data page at /arena. A meme starts at 1000 points at its first cup appearance. Points persist across weeks, with no decay: a rating earned in one week is the rating the meme carries into the next cup it qualifies for.",
     "",
-    "Cup matches only: only Weekly Meme Cup matches change rankings. Open clashes never count, no matter how large the pool. A meme that wins open clashes all week and never plays a cup match keeps its previous rating unchanged.",
+    "Cup advances only: each decided contested Weekly Meme Cup pairing records one win, one loss and an Elo update at the round's K, including replay wins and seed or deadline advances. Voided originals awaiting replay and byes do not count. Qualification alone does not create a board entry. Open clashes never count, no matter how large the pool. A meme that wins open clashes all week and never plays a cup match keeps its previous rating unchanged.",
     "",
     "The formula: for a match between meme A rated Ra and meme B rated Rb, the expected score for A is expected = 1 / (1 + 10^(-(Ra - Rb) / 400)). The winner gains K x (1 - expected), calculated with the winner expected score, and the loser loses the same amount. The update is zero-sum: every point the winner gains comes from the loser, so the total points across both memes do not change.",
     "",
