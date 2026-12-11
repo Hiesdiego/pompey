@@ -1,10 +1,39 @@
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, BookOpen, ChartNoAxesCombined, Code2, ShieldCheck } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BookOpen, ChartNoAxesCombined, ShieldCheck } from "lucide-react";
 import { DocsShell } from "../components/DocsShell";
 
 const featured = [
-  { href: "/first-prediction", icon: BookOpen, title: "Start playing", description: "Your first fixture, first stake, and first claim." },
-  { href: "/match-rules", icon: ChartNoAxesCombined, title: "Understand the rules", description: "How price movements become match results." },
-  { href: "/price-sources", icon: ShieldCheck, title: "Verify the prices", description: "Sources, freshness, failover and validation." },
+  { href: "/stocks-maxxing", icon: ChartNoAxesCombined, title: "Stocks Maxxing", description: "What shipped, how it works, and where to verify it." },
+  { href: "/stock-league/how-to-play", icon: BookOpen, title: "Play the stock league", description: "Twelve teams. Price moves become goals. Your first prediction starts here." },
+  { href: "/how-to-verify", icon: ShieldCheck, title: "Verify a result", description: "Trace recorded prices, final scores and payouts on Base Sepolia." },
 ];
-export default function Home() { return <DocsShell><div className="home"><div className="hero"><div className="eyebrow">The official Tickr guide</div><h1>Every rule.<br/><span>Every price. Every result.</span></h1><p>Everything you need to play the crypto prediction league and understand how each result is determined.</p><div className="hero-actions"><Link className="button primary" href="/first-prediction">Start reading <ArrowRight size={16}/></Link><Link className="button secondary" href="/price-sources">Explore price methodology <ArrowUpRight size={16}/></Link></div></div><div className="section-head"><div><span className="eyebrow">Find your footing</span><h2>Where would you like to start?</h2></div><p>Clear answers, straight from the product.</p></div><div className="card-grid">{featured.map(item => <Link className="card" href={item.href} key={item.href}><div className="card-icon"><item.icon size={19}/></div><ArrowUpRight className="card-arrow" size={16}/><h3>{item.title}</h3><p>{item.description}</p></Link>)}</div><div className="section-head"><div><span className="eyebrow">Go deeper</span><h2>Explore the system</h2></div></div><div className="path-list"><Link className="path-link" href="/staking-payouts">Staking & payouts <span>↗</span></Link><Link className="path-link" href="/settlement">Settlement & verification <span>↗</span></Link><Link className="path-link" href="/contracts">Smart contracts <span>↗</span></Link><Link className="path-link" href="/api"><span style={{display:"inline-flex",alignItems:"center",gap:8}}><Code2 size={16}/> Read API</span><span>↗</span></Link></div></div></DocsShell>; }
+
+export default function Home() {
+  return <DocsShell><div className="home">
+    <div className="hero">
+      <div className="eyebrow">The official TICKR guide</div>
+      <h1>Price action.<br/><span>League action.</span></h1>
+      <p>Crypto and tokenized stocks become teams. Learn the leagues, create a market, explore the Meme Arena, and verify how each result settles.</p>
+      <div className="hero-actions">
+        <Link className="button primary" href="/stocks-maxxing">Stocks Maxxing: start here <ArrowRight size={16}/></Link>
+        <a className="button secondary" href="https://tickrbase.top/stocks" target="_blank" rel="noopener noreferrer">Open the stock league <ArrowUpRight size={16}/></a>
+      </div>
+      <p className="testnet-note">Live on Base Sepolia testnet. Testnet TICK has no monetary value.</p>
+    </div>
+    <div className="section-head"><div><span className="eyebrow">Find your footing</span><h2>Start with the product. Follow the proof.</h2></div></div>
+    <div className="card-grid">{featured.map(item => <Link className="card" href={item.href} key={item.href}><div className="card-icon"><item.icon size={19}/></div><ArrowUpRight className="card-arrow" size={16}/><h3>{item.title}</h3><p>{item.description}</p></Link>)}</div>
+    <div className="section-head"><div><span className="eyebrow">Go deeper</span><h2>Explore the system</h2></div></div>
+    <div className="path-list">
+      {[
+        ["/scoring", "Scoring and worked examples"],
+        ["/markets-and-arena", "Markets and Meme Arena"],
+        ["/price-sources-settlement", "Prices and settlement"],
+        ["/contracts", "Contracts and explorer links"],
+        ["/metrics", "Dated campaign metrics"],
+        ["/architecture", "Architecture and trust"],
+        ["/tick-and-roadmap", "TICK and roadmap"],
+        ["/first-prediction", "Your first crypto prediction"],
+      ].map(([href, label]) => <Link className="path-link" href={href} key={href}>{label}<ArrowUpRight size={16}/></Link>)}
+    </div>
+  </div></DocsShell>;
+}

@@ -51,7 +51,7 @@ exception is the Dec 16 finale, which hosts rounds 21 and 22 in two waves
 No. Tokenized stocks on Base trade 24/7, so there is no market-hours gating.
 The NAV reference feed can go quiet outside traditional market hours, and that
 is handled by the staleness rule and the last-NAV rule, not by pausing matches.
-If the last NAV is older than 24 hours plus grace, or the feed is unhealthy,
+If the last NAV is older than 24 hours measured at full time, or the feed is unhealthy,
 the snapshot is blocked.
 
 ## Teams and format
@@ -101,11 +101,11 @@ TP leaderboard.
 
 ### Can every stock appear in price-target markets?
 
-Not in Season 1. The stock league is the build now. But it is a noted future
-requirement from the user that every stock (all 22, not just the 12 league
-teams) can appear in the market list for price-target creation. That is to be
-brainstormed and built later, not now. No price-target markets are built in
-this revision.
+Yes. Permissionless stock price-target markets are available for supported
+stocks beyond the 12-team league roster. Check the current market creation
+list and NAV availability. Creation requires a 250 TICK seed; stake fees are
+3% treasury, 2% creator and 1% resolver. Above wins strictly above the target;
+equal or lower resolves Below.
 
 ## Price feed
 
@@ -127,14 +127,14 @@ deviation or heartbeat and can hold their last value for a stretch, so every
 snapshot checks `nav_price_updated_at` before trusting a price.
 
 Under the last-NAV rule, approved Nov 18 2026: when the feed is healthy but
-quiet, the backend accepts the last NAV as the end price, as long as that NAV
-is no older than 24 hours plus a short grace allowance (the 24-hour heartbeat).
+quiet, the backend accepts the last NAV published at or before kickoff as the end price, as long as that NAV
+is no older than 24 hours measured at full time (the 24-hour heartbeat).
 A stock that barely moved, so Chainlink published no fresh NAV during the
 hour, still gets a price, the most recent NAV, and the match plays on. The
 backend never fabricates a price. It only reuses a real, published NAV, and
 every use of a carried-over NAV is logged.
 
-If the last NAV is older than 24 hours plus grace, or the feed is unhealthy,
+If the last NAV is older than 24 hours measured at full time, or the feed is unhealthy,
 the snapshot is blocked, exactly like the crypto league blocks on a stale
 price. TICKR never settles a match on a guessed price. If a blocked snapshot
 leaves a team with no performance for the period, the forfeit rule applies.

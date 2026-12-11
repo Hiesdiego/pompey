@@ -135,8 +135,8 @@ price, causes a forfeit.
 
 The stock league prices come from Chainlink NAV. NAV updates on price deviation
 or heartbeat, so it can go stale. When the feed is healthy but quiet, the
-backend accepts the last NAV as the end price, as long as that NAV is no older
-than 24 hours plus a short grace allowance (the 24-hour heartbeat). In plain
+backend accepts the last NAV published at or before kickoff as the end price, as long as that NAV is no older
+than 24 hours measured at full time (the 24-hour heartbeat). In plain
 language: a stock that barely moved, so Chainlink published no fresh NAV
 during the hour, still gets a price, the most recent NAV, and the match plays
 on. The backend never fabricates a price. It only reuses a real, published
@@ -147,7 +147,7 @@ published a NAV, or whose feed is down rather than quiet, still has no price,
 and the forfeit rule above applies. That is why the roster shrank from 22
 teams to 12.
 
-If the last NAV is older than 24 hours plus grace, or the feed is unhealthy,
+If the last NAV is older than 24 hours measured at full time, or the feed is unhealthy,
 the snapshot is blocked, exactly like the crypto league blocks on a stale
 price. TICKR never settles a match on a guessed price. A blocked snapshot that
 leaves a team with no performance for the period leads to the forfeit rule

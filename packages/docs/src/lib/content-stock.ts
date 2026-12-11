@@ -50,9 +50,9 @@ export const STOCK_MATCHDAY_COUNT = 21;
 /** Dec 16 finale hosts rounds 21 and 22 in two waves, 12 fixtures. */
 export const STOCK_FINALE_DATE = "2026-12-16";
 export const STOCK_FINALE_FIXTURES = 12;
-/** Last-NAV rule, approved Nov 18 2026: last NAV no older than the 24h
- * heartbeat plus a short grace allowance, feed healthy but quiet. The exact
- * grace length is backend config; every use of a carried-over NAV is logged.
+/** Last-NAV fallback: a pre-kickoff NAV no older than the configured 24h
+ * bound measured at full time, with a healthy but quiet feed. The grace
+ * for an in-window NAV is separate; every carried-over NAV use is logged.
  * The rule never fabricates a price and does not fix a team with no NAV. */
 export const STOCK_LAST_NAV_MAX_AGE_HOURS = 24;
 /** Price feed. */
@@ -152,7 +152,7 @@ export const STOCK_SCORING_SECTION: DocsSection = {
   slug: "stock-league/scoring",
   title: "Stock League scoring",
   group: "stock-league",
-  updated: "2026-11-28",
+  updated: "2026-12-11",
   body: [
     "A stock league match lasts 1 hour. Stock goals use bands over the absolute price move, after truncation to integer basis points: under 0.10% scores 0; 0.10% scores 1, 0.25% scores 2, 0.75% scores 3, 1.50% scores 4, 3.00% scores 5, and 6.00% scores 6. Beyond 6.00%, each full extra 3.00% adds one goal. There is no goal cap.",
     "",
@@ -166,13 +166,13 @@ export const STOCK_SCORING_SECTION: DocsSection = {
     "",
     "Forfeit: if a stock has no performance for the match period, that team forfeits and the opponent wins 3-0, marked FORFEIT. If both teams have no performance, the match is void and stakes are refunded 1:1 in full.",
     "",
-    "Last-NAV rule, approved Nov 18 2026: when the feed is healthy but quiet, the backend accepts the last NAV as the end price, as long as that NAV is no older than 24 hours plus a short grace allowance (the 24-hour heartbeat). The backend never fabricates a price, it only reuses a real, published NAV, and every use of a carried-over NAV is logged. The rule does not fix a team with no NAV at all, which is why the roster shrank from 22 teams to 12.",
+    "Last-NAV rule, approved Nov 18 2026: when the feed is healthy but quiet, the backend accepts the last NAV as the end price, as long as that NAV is no older than the configured 24-hour fallback bound measured at full time, with a NAV published at or before kickoff. The backend never fabricates a price, it only reuses a real, published NAV, and every use of a carried-over NAV is logged. The rule does not fix a team with no NAV at all, which is why the roster shrank from 22 teams to 12.",
     "",
-    "Price feed: Chainlink NAV via the Base Tokenized Stocks API, oracle registry 0x3f3E8cf41cdd3b1D118c16471aB0113DfDDd5CaD. If the last NAV is older than 24 hours plus grace, or the feed is unhealthy, the snapshot is blocked, exactly like the crypto league. CoinGecko is the last resort only, and only if it has a price. Dinari is not a fallback: its API is enterprise and key-gated, and it is used only if the user supplies a DINARI_API_KEY_ID.",
+    "Price feed: Chainlink NAV via the Base Tokenized Stocks API, oracle registry 0x3f3E8cf41cdd3b1D118c16471aB0113DfDDd5CaD. If the last NAV is older than the configured 24-hour age bound at full time, or the feed is unhealthy, the snapshot is blocked, exactly like the crypto league. CoinGecko is the last resort only, and only if it has a price. Dinari is not a fallback: its API is enterprise and key-gated, and it is used only if the user supplies a DINARI_API_KEY_ID.",
     "",
     "Season 1: 12 teams, double round-robin, 22 rounds, 6 fixtures per round, 132 fixtures, 21 matchdays, Nov 26 to Dec 16 2026. The Dec 16 finale hosts rounds 21 and 22 in two waves (morning and evening), 12 fixtures that day. 1-hour matches, staggered randomly across each matchday.",
     "",
-    "Season setup: the deployed 22-team StockMatchRegistry 0xc3a04de16ec15947d39ac1c27914c67e480ba019 (fixtureCount 231) cannot be reused. The redo path is a fresh StockTeamRegistry with the 12 teams plus a fresh StockMatchRegistry, then generate the 22-round schedule and seed it.",
+    "Season 1 uses a dedicated 12-team registry and a 132-fixture schedule. Historical 22-team registries are separate deployments; use the current contract directory when verifying a result.",
     "",
     "Crypto uses a fixed 0.5% per goal with half-up rounding. Stocks use bands over integer basis points and no goal cap.",
   ].join("\n"),
@@ -182,7 +182,7 @@ export const STOCK_HOW_TO_PLAY_SECTION: DocsSection = {
   slug: "stock-league/how-to-play",
   title: "Stock League: how to play",
   group: "stock-league",
-  updated: "2026-11-28",
+  updated: "2026-12-11",
   body: [
     "If you already play the crypto league, you already know this game. The stock league is the same game with different teams: tokenized stocks on Base instead of cryptocurrencies.",
     "",
@@ -198,7 +198,7 @@ export const STOCK_HOW_TO_PLAY_SECTION: DocsSection = {
     "",
     "Forfeit and void: if one stock has no performance for the match period, that team forfeits and the opponent wins 3-0, marked FORFEIT. If both stocks have no performance, the match is void and every stake is refunded 1:1 in full.",
     "",
-    "Stale prices and the last-NAV rule: when the feed is healthy but quiet, the backend accepts the last NAV as the end price, as long as that NAV is no older than 24 hours plus a short grace allowance. The backend never fabricates a price, and every use of a carried-over NAV is logged. The rule does not fix a team with no NAV at all, which is why the roster shrank from 22 teams to 12.",
+    "Stale prices and the last-NAV rule: when the feed is healthy but quiet, the backend accepts the last NAV as the end price, as long as that NAV is no older than the configured 24-hour fallback bound measured at full time, with a NAV published at or before kickoff. The backend never fabricates a price, and every use of a carried-over NAV is logged. The rule does not fix a team with no NAV at all, which is why the roster shrank from 22 teams to 12.",
     "",
     "TickrPoints (TP): one unified leaderboard for all of TICKR. Stock league results count toward the same TP total as crypto league results. There is no separate stock leaderboard, because the crypto PlayerStats contract has a one-time setter for its prediction pool and it is already set to the crypto pool, so the stock pool cannot write to it. The backend aggregates crypto and stock results off chain into one unified TP total.",
   ].join("\n"),
@@ -208,7 +208,7 @@ export const STOCK_FAQ_SECTION: DocsSection = {
   slug: "stock-league/faq",
   title: "Stock League FAQ",
   group: "stock-league",
-  updated: "2026-11-28",
+  updated: "2026-12-11",
   body: [
     "How are stock goals calculated? Stock goals use bands over the absolute price move, after truncation to integer basis points: under 0.10% scores 0; 0.10% scores 1, 0.25% scores 2, 0.75% scores 3, 1.50% scores 4, 3.00% scores 5, and 6.00% scores 6. Beyond 6.00%, each full extra 3.00% adds one goal. There is no goal cap.",
     "",
@@ -218,21 +218,21 @@ export const STOCK_FAQ_SECTION: DocsSection = {
     "",
     "What is NAV? Net Asset Value: the reference value of the tokenized stock, based on the underlying share price. The Base Tokenized Stocks API returns nav_price, nav_price_updated_at, and the current multiplier per token. The on-chain oracle registry is 0x3f3E8cf41cdd3b1D118c16471aB0113DfDDd5CaD.",
     "",
-    "What happens if the NAV is stale? Under the last-NAV rule, approved Nov 18 2026, when the feed is healthy but quiet the backend accepts the last NAV as the end price, as long as that NAV is no older than 24 hours plus a short grace allowance. The backend never fabricates a price, and every use of a carried-over NAV is logged. If the last NAV is older than 24 hours plus grace, or the feed is unhealthy, the snapshot is blocked. The rule does not fix a team with no NAV at all, which is why the roster shrank from 22 teams to 12.",
+    "What happens if the NAV is stale? Under the last-NAV rule, approved Nov 18 2026, when the feed is healthy but quiet the backend accepts the last NAV as the end price, as long as that NAV is no older than the configured 24-hour fallback bound measured at full time, with a NAV published at or before kickoff. The backend never fabricates a price, and every use of a carried-over NAV is logged. If the last NAV is older than the configured 24-hour age bound at full time, or the feed is unhealthy, the snapshot is blocked. The rule does not fix a team with no NAV at all, which is why the roster shrank from 22 teams to 12.",
     "",
     "What is a forfeit? If a stock has no performance for the match period, that team forfeits and the opponent wins 3-0, marked FORFEIT. If both teams have no performance, the match is void and stakes are refunded 1:1 in full. A stock that falls hard still played the match. Only a missing price, not a bad price, causes a forfeit.",
     "",
-    "Can the deployed 22-team StockMatchRegistry be reused? No. The deployed registry 0xc3a04de16ec15947d39ac1c27914c67e480ba019 already has fixtureCount 231 for the 22-team season and cannot be reused. The redo path is a fresh StockTeamRegistry with the 12 teams plus a fresh StockMatchRegistry, then generate the 22-round schedule and seed it.",
+    "Where can I verify the deployment? Use the Contracts page for the active 12-team stock stack and the How to verify guide to compare a fixture with its recorded snapshots and result. Historical 22-team registries are separate deployments.",
     "",
     "What is Dinari? The other issuer of tokenized stocks on Base, issuing dShares with plain ticker symbols. Its API is enterprise and key-gated, not a free public price feed, so it is not a drop-in fallback. It is used only if the user supplies a DINARI_API_KEY_ID. Dinari-only stocks sit out Season 1.",
     "",
-    "Can every stock appear in price-target markets? Not in Season 1. No price-target markets are built in this revision. It is a noted future requirement that every stock (all 22, not just the 12 league teams) can appear in the market list for price-target creation, to be brainstormed and built later.",
+    "Can stocks outside the league appear in price-target markets? Yes. Permissionless stock price-target markets are available, including supported stocks outside the 12-team league roster. Check the current creation list and NAV availability; the supported list can change. Above wins strictly above the target, and equal or lower resolves Below. Creation requires a 250 TICK seed; stake fees total 6% (3% treasury, 2% creator, 1% resolver).",
     "",
     "Why is there no separate stock leaderboard? The crypto PlayerStats contract has a one-time setter for its prediction pool, and it is already set to the crypto pool, so the stock pool cannot write to it. The backend aggregates crypto and stock results off chain into one unified TP leaderboard.",
     "",
     "Are the stock contracts upgradeable? Yes. The stock stack uses the UUPS upgradeable pattern, so logic contracts can be upgraded through the proxy without redeploying the whole stack or losing state. That is a change from the crypto league and cup, where one-time setters forced a full fresh stack redeploy for any scoring or logic change.",
     "",
-    "Will the stock league use more data? No more than the crypto league. The backend runs on a hard cap of 1GB of bandwidth per month, and the stock loop follows the same pattern as crypto: live polling with a hot/idle pattern, no backend WebSocket price feed.",
+    "How does the stock league use data? Price loops poll the NAV feed and use cached hot/idle paths. Actual bandwidth depends on deployment settings, traffic and provider responses; it is not guaranteed to equal crypto-league usage.",
   ].join("\n"),
 };
 
@@ -240,9 +240,9 @@ export const STOCK_GLOSSARY_SECTION: DocsSection = {
   slug: "stock-league/glossary",
   title: "Stock League glossary",
   group: "stock-league",
-  updated: "2026-11-28",
+  updated: "2026-12-11",
   body: [
-    "See stock-glossary.md for the full glossary. Terms covered: NAV, B20, Dinari, double round-robin, forfeit, void, TP, UUPS, checkpoint, snapshot, basis point, circuit breaker, outright pool, parimutuel, staking window, last-NAV rule, round, and matchday.",
+    "NAV: the tokenized stock reference value. Basis point: 0.01%; 100 bps equals 1%. Snapshot: an accepted price recorded for kickoff or full time. Checkpoint: a scheduled price observation; it does not settle a match.\n\nLast-NAV rule: at full time, a healthy quiet feed may reuse a NAV published at or before kickoff and no older than the configured 24-hour age bound at full time. A missing NAV or an outage does not qualify.\n\nForfeit: a settled 0-3 loss when only one team lacks usable performance. Void: no match outcome; stakes can be claimed back 1:1. A large fall by itself is not a forfeit.\n\nDouble round robin: every team plays every other team twice. Twelve teams produce 22 rounds and 132 fixtures. A round has six fixtures; a calendar matchday may contain more than one round.\n\nParimutuel: winners share a distributable pool in proportion to their winning stake. League fixture fees and market fees differ. TICK: the testnet ERC-20 staking token, with no monetary value. TP: offchain leaderboard points, separate from TICK.\n\nStaking window: the period when a contract accepts stakes. League fixtures close five minutes before full time; Arena clashes close at window start. Check the actual market deadline.\n\nUUPS: an upgradeable proxy pattern used by the stock stack. Proxy state persists across authorized logic upgrades; the upgrade authority is part of the trust model. B20: Coinbase tokenized stocks used for the league roster. Dinari: a separate issuer whose price API is not assumed to be an available fallback.",
   ].join("\n"),
 };
 

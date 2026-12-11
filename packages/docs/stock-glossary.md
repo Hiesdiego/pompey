@@ -72,8 +72,8 @@ Used by the crypto league. Current stock scoring truncates the price move to int
 ## Last-NAV rule
 
 The price rule approved Nov 18 2026. When the Chainlink NAV feed is healthy
-but quiet, the backend accepts the last NAV as the end price, as long as that
-NAV is no older than 24 hours plus a short grace allowance (the 24-hour
+but quiet, the backend accepts the last NAV published at or before kickoff as the end price, as long as that
+NAV is no older than 24 hours measured at full time (the 24-hour
 heartbeat). The backend never fabricates a price: it only reuses a real,
 published NAV, and every use of a carried-over NAV is logged. The rule does
 not fix a team with no NAV at all, which is why the roster shrank from 22
@@ -138,13 +138,13 @@ the 1-hour window and the full-time snapshot at the end. Only movement between
 the two snapshots counts toward the score. A snapshot is blocked if the NAV is
 stale at that moment, exactly like the crypto league blocks on a stale price.
 Under the last-NAV rule, a healthy but quiet feed lets the backend use the
-last NAV, no older than 24 hours plus grace, as the end price. TICKR never
+last NAV, no older than 24 hours measured at full time, as the end price. TICKR never
 settles on a guessed price.
 
 ## Staking window
 
 The period during which stakes are accepted on a match: from when the fixture
-is listed until kickoff. No stakes after kickoff. The outright pool's staking
+is listed until five minutes before full time. Check the displayed deadline. The outright pool's staking
 window runs until the season's final matchday kicks off.
 
 ## TICK
@@ -167,8 +167,8 @@ unified TP total.
 
 ## Treasury rule
 
-The rule that governs every TICKR pool: winners share the total pool minus the
-7% fee. If nobody staked on the winning outcome, the entire pool goes to the
+The documented league fixture rule: winners share the total pool minus the
+configured fee (7% in the stock setup). Stock-target and Arena stake fees differ. If nobody staked on the winning outcome, the entire pool goes to the
 Tickr treasury, with no refunds. The only case where stakes come back is a
 void match, where stakes are refunded 1:1 in full.
 

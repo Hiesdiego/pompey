@@ -1,13 +1,16 @@
-import { STOCK_DOCS_SECTIONS } from "./content-stock";
-import { ARENA_DOCS_SECTIONS } from "./content-arena";
+import { STOCK_DOCS_SECTIONS } from "./content-stock.ts";
+import { ARENA_DOCS_SECTIONS } from "./content-arena.ts";
 
-export type Doc = { slug: string; title: string; description: string; group: string; readTime: string; sections: { id: string; title: string; paragraphs: string[]; note?: string; code?: string; bullets?: string[]; links?: { label: string; address: string; description: string }[] }[] };
+import { MAXXING_DOCS, CONTRACTS_DOC } from "./content-maxxing.ts";
+import type { Doc } from "./content-types.ts";
+export type { Doc } from "./content-types.ts";
 
 export const docs: Doc[] = [
-  { slug: "overview", title: "What is Tickr?", description: "A crypto prediction league, explained from first principles.", group: "Start here", readTime: "3 min", sections: [
-    { id: "the-idea", title: "The idea", paragraphs: ["Tickr turns cryptocurrency price performance into a football-style season. Coins are teams, fixtures are timed head-to-head contests, and price moves become goals.", "Players stake TICK on a home win, draw, or away win. A fixture's official result is computed from recorded prices and settled through smart contracts on Base Sepolia in the current testnet build."] },
-    { id: "the-season", title: "The season", paragraphs: ["The league has 20 teams and a 38-matchday schedule. A win earns a team three table points; a draw earns one. The table also tracks goal difference."], note: "Tickr is currently a testnet product. Testnet TICK has no monetary value." },
-    { id: "what-to-read-next", title: "Choose your path", paragraphs: ["New player? Start with Your first prediction, then Match rules and Payouts. Want to verify a result? Read Price sources, Settlement, and Smart contracts."] }
+  ...MAXXING_DOCS,
+  { slug: "overview", title: "What is Tickr?", description: "Crypto and stock prediction leagues, markets and the Meme Arena, explained from first principles.", group: "Start here", readTime: "3 min", sections: [
+    { id: "the-idea", title: "The idea", paragraphs: ["Tickr turns crypto and tokenized stock price performance into football-style seasons. Assets are teams, fixtures are timed head-to-head contests, and price moves become goals. Permissionless price-target markets and the Meme Arena add predictions beyond league fixtures.", "Players stake TICK on a home win, draw, or away win. A fixture's official result is computed from recorded prices and settled through smart contracts on Base Sepolia in the current testnet build."] },
+    { id: "the-season", title: "The season", paragraphs: ["The crypto league has 20 teams and a 38-matchday schedule. The stock league has 12 teams and 132 fixtures over 22 rounds. A win earns a team three table points; a draw earns one. The table also tracks goal difference."], note: "Tickr is currently a testnet product. Testnet TICK has no monetary value." },
+    { id: "what-to-read-next", title: "Choose your path", resources: [{ label: "Stocks Maxxing: start here", href: "/stocks-maxxing" }, { label: "Stock League: how to play", href: "/stock-league/how-to-play" }], paragraphs: ["New player? Start with Your first prediction, then Match rules and Payouts. Want to verify a result? Read Price sources, Settlement, and Smart contracts."] }
   ] },
   { slug: "first-prediction", title: "Your first prediction", description: "From signing in to claiming a result.", group: "Start here", readTime: "4 min", sections: [
     { id: "sign-in", title: "1. Sign in", paragraphs: ["Sign in with email or Google. The app creates a smart wallet for your account. Pick a username and favourite team."] },
@@ -17,7 +20,7 @@ export const docs: Doc[] = [
   ] },
   { slug: "match-rules", title: "Match rules", description: "Fixtures, goals, outcomes and the league table.", group: "The game", readTime: "5 min", sections: [
     { id: "window", title: "Fixture window", paragraphs: ["Every fixture has a start and end window. Kickoff and end price snapshots anchor each team's performance. The official score is based on those submitted prices, rather than the live chart alone."] },
-    { id: "goals", title: "From price movement to goals", paragraphs: ["The scoring unit is 50 basis points, or 0.5%, per goal. Price changes are converted to integer basis points and rounded to goals by the contract. Negative movement is handled by the contract's score normalization, so read the final onchain result when a match is settled."], code: "1% = 100 bps   ·   1 goal unit = 50 bps" },
+    { id: "goals", title: "From price movement to goals", paragraphs: ["For crypto fixtures, the scoring unit is 50 basis points, or 0.5%, per goal. Price changes truncate to integer basis points before the contract rounds to goals. Stock fixtures instead use goal bands starting at 0.10%. Negative movement is handled by the contract's score normalization, so read the final onchain result when a match is settled."], resources: [{ label: "Crypto and stock scoring with examples", href: "/scoring" }], code: "1% = 100 bps   ·   1 goal unit = 50 bps" },
     { id: "outcome", title: "Outcome and table", paragraphs: ["The final goal counts determine home win, draw or away win. Teams earn three table points for a win and one each for a draw. Goal difference is a tiebreaking input."] }
   ] },
   { slug: "staking-payouts", title: "Staking & payouts", description: "Pool mechanics, fees, claims and voids.", group: "The game", readTime: "4 min", sections: [
@@ -26,7 +29,7 @@ export const docs: Doc[] = [
     { id: "edge-cases", title: "Claims and exceptional outcomes", paragraphs: ["Winning stakes are claimed after settlement. Losing stakes are not refunded. If nobody staked the winning outcome, the contract sends the entire pool to the treasury.", "If a fixture is voided, stakers can reclaim their stakes 1:1 through the void claim path, with no fee."] }
   ] },
   { slug: "price-sources", title: "Price sources", description: "The exact source priority, freshness checks and cross-feed validation.", group: "Prices & trust", readTime: "6 min", sections: [
-    { id: "sources", title: "Source order", paragraphs: ["Coinbase Exchange is the primary price source for configured teams. The default order is Coinbase, then Binance as a fallback, then CoinGecko as the final fallback. A team without a configured Coinbase pair starts with its next available source.", "The current backend polls Coinbase Exchange and Binance through REST. Binance also provides a cross-check when its quote is fresh; it is not the default primary source. League end snapshots can prefer the source used at kickoff for consistency. If that source is unavailable, the feed falls back to the normal priority order."], bullets: ["Coinbase Exchange: primary source", "Binance: fallback source and cross-check", "CoinGecko: final fallback source"] },
+    { id: "sources", title: "Source order", paragraphs: ["For crypto teams, Coinbase Exchange is the primary price source. The default order is Coinbase, then Binance as a fallback, then CoinGecko as the final fallback. A team without a configured Coinbase pair starts with its next available source.", "The current backend polls Coinbase Exchange and Binance through REST. Binance also provides a cross-check when its quote is fresh; it is not the default primary source. League end snapshots can prefer the source used at kickoff for consistency. If that source is unavailable, the feed falls back to the normal priority order."], bullets: ["Coinbase Exchange: primary source", "Binance: fallback source and cross-check", "CoinGecko: final fallback source"] },
     { id: "freshness", title: "Freshness and availability", paragraphs: ["Each candidate must pass a source-specific age limit. A stale or missing candidate is ignored. If no fresh candidate remains, the snapshot is withheld and retried rather than fabricated.", "The checked-in backend example sets Coinbase's stale limit to 180,000 ms and the maximum cross-feed deviation to 200 basis points. Runtime configuration may differ; these are example values, not a promise about every deployment."] },
     { id: "validation", title: "Cross-feed validation", paragraphs: ["The chosen price is compared with every other fresh candidate. If any available candidate differs beyond the configured deviation threshold, validation fails and the snapshot is blocked. If only one source is fresh, no cross-source comparison is possible."], note: "A live chart or third-party widget is context. The official result uses the prices submitted to the oracle and accepted by the contracts." },
     { id: "audit", title: "What to audit", paragraphs: ["For a settled fixture, compare its recorded kickoff and end snapshots, price source metadata where available, onchain oracle submissions, and the final result. Source failover and validation are backend controls; the chain records the accepted submission, not every discarded tick."] }
@@ -161,19 +164,9 @@ export const docs: Doc[] = [
       }
     ]
   },
-  { slug: "contracts", title: "Smart contracts", description: "The onchain components and where to verify them.", group: "Developers", readTime: "4 min", sections: [
-    { id: "network", title: "Network", paragraphs: ["The current public build runs on Base Sepolia. Confirm the network and active addresses in the app before sending any transaction. The backend and frontend each carry deployment configuration, which can change between releases."] },
-    { id: "components", title: "Core components", paragraphs: ["SeasonRegistry defines the fixture schedule and records settlement state. PriceOracle accepts price snapshots. ResultEngine derives scorelines and outcomes. PredictionPool holds TICK stakes, settles pools and handles claims. TeamRegistry and TickToken support team metadata and the staking token."], bullets: ["SeasonRegistry — fixtures and season state", "PriceOracle — submitted prices", "ResultEngine — match scoring", "PredictionPool — stakes, fees, claims and refunds", "TickToken — TICK balances"] },
-    { id: "addresses", title: "Essential Base Sepolia addresses", paragraphs: ["These addresses match the checked-in frontend and backend deployment examples. Only contracts needed to trace the token, prices, result calculation and fixture payouts are listed here. The active app configuration is the final reference before a transaction."], links: [
-      { label: "TICK token", address: "0xD7DAd21d5e61f398c88dA6d15b5CD03f6bBc499b", description: "Token used for fixture staking and claims" },
-      { label: "PriceOracle", address: "0x2814bd64f7774eccd5dc11a792f15fecdfebdf90", description: "Kickoff and end price submissions" },
-      { label: "ResultEngine", address: "0x82e00f543ddf320eec4447fd16810852bda4ec12", description: "Official score and outcome computation" },
-      { label: "PredictionPool", address: "0xc47358e69d145f94728796a337ec14401641700f", description: "Fixture stakes, settlement, payouts and void claims" }
-    ] },
-    { id: "verify", title: "Verifying a result", paragraphs: ["Start at the fixture page and note the fixture ID and chain. Open the relevant verified contract on the chain explorer, inspect its recorded prices and settlement events, then compare the contract result with the app's final score."] }
-  ] },
+  CONTRACTS_DOC,
   { slug: "api", title: "Read API", description: "Public backend endpoints for fixtures, teams and prices.", group: "Developers", readTime: "4 min", sections: [
-    { id: "endpoints", title: "Endpoints", paragraphs: ["The frontend uses a backend read API. These endpoints are useful for building read-only views; responses and availability may evolve while Tickr is on testnet."], code: "GET /api/cup/matches/:id/commentary\nGET /api/cup/matches/:id/momentum\nGET /api/teams\nGET /api/fixtures\nGET /api/fixtures/:id\nGET /api/fixtures/:id/pool\nGET /api/table\nGET /api/prices\nGET /api/price-history/:symbol" },
+    { id: "endpoints", title: "Endpoints", paragraphs: ["The frontend uses a backend read API. These endpoints are useful for building read-only views; responses and availability may evolve while Tickr is on testnet."], code: "GET /api/cup/matches/:id/commentary\nGET /api/cup/matches/:id/momentum\nGET /api/stocks/markets\nGET /api/stocks/fixtures\nGET /api/stocks/fixtures/:id\nGET /api/stocks/fixtures/:id/pool\nGET /api/teams\nGET /api/fixtures\nGET /api/fixtures/:id\nGET /api/fixtures/:id/pool\nGET /api/table\nGET /api/prices\nGET /api/price-history/:symbol" },
     { id: "behavior", title: "Reading data responsibly", paragraphs: ["Fixture and price responses are cached for short periods. Use the chain as the authority for final settlement and claims; API data is a convenient projection for interfaces. Avoid polling more often than the data changes."] }
   ] },
 ].concat(STOCK_DOCS_SECTIONS.map((section) => ({
@@ -181,6 +174,7 @@ export const docs: Doc[] = [
   title: section.title,
   description: `Stock League ${section.title.toLowerCase()} and rules.`,
   group: "Stock League",
+  updatedAt: section.updated,
   readTime: "4 min",
   sections: [{
     id: section.slug.split("/").at(-1) ?? section.slug,
@@ -192,6 +186,7 @@ export const docs: Doc[] = [
   title: section.title,
   description: `Stock Meme Arena ${section.title.toLowerCase()} and rules.`,
   group: "Stock Meme Arena",
+  updatedAt: section.updated,
   readTime: "4 min",
   sections: [{
     id: section.slug.split("/").at(-1) ?? section.slug,
@@ -200,5 +195,18 @@ export const docs: Doc[] = [
   }],
 })));
 
-export const groups = ["Start here", "The game", "Prices & trust", "Developers", "Stock League", "Stock Meme Arena"];
+export const groups = ["Start here", "Stocks Maxxing", "The game", "Prices & trust", "Developers", "Stock League", "Stock Meme Arena"];
 export function getDoc(slug: string) { return docs.find((doc) => doc.slug === slug); }
+
+export function searchDocs(query: string, limit = 8): Doc[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return docs.filter(doc => {
+    const text = [doc.title, doc.description, doc.group, ...doc.sections.flatMap(section => [
+      section.title, ...section.paragraphs, ...(section.bullets ?? []), ...(section.steps ?? []), section.note ?? "", section.code ?? "",
+      ...(section.table?.rows.flat() ?? []),
+      ...(section.resources ?? []).flatMap(resource => [resource.label, resource.description ?? ""]),
+      ...(section.links ?? []).flatMap(link => [link.label, link.address, link.description]),
+    ])].join(" ").toLowerCase();
+    return terms.every(term => text.includes(term));
+  }).slice(0, limit);
+}
